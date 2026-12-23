@@ -62,13 +62,20 @@ The scripts read the file `.env` when it exists, and the file `.env.example` if 
 | `JAHIA_IMAGE` | `jahia/jahia-ee:8.2.3.12` | The Jahia image under test. |
 | `JAHIA_CLUSTER_ENABLED` | `false` | The specs use one Jahia node. |
 | `MODULE_ID` | `security-event-log` | The harness stops when Jahia does not have this module. |
-| `JAHIA_URL` | `http://localhost:8080` | The URL of Jahia for a Cypress that runs on your machine. |
+| `JAHIA_URL` | `http://localhost:8080` | The URL of Jahia, for Cypress in Docker and for Cypress on your machine. |
 | `JAHIA_PORT` | `8080` | The port of your machine for Jahia. |
 | `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. |
 | `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only. |
 | `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
 
-If another program uses port 8080, set `JAHIA_PORT` and `JAHIA_URL` to another port in `.env`.
+The Cypress container uses the network of the Jahia container, so Jahia is at `localhost:8080`
+for it. The scripts of `@jahia/cypress` read `.env.example` inside the Cypress container too, and
+its `JAHIA_URL` replaces the one of `docker-compose.yml`. With this network, one URL is correct in
+Docker and on your machine.
+
+If another program uses port 8080, set `JAHIA_PORT` to another port in `.env`. Do not change
+`JAHIA_URL` in `.env`, because the Cypress container reads this file too. For a Cypress on your
+machine, set `JAHIA_URL` with the new port in your shell, after `source set-env.sh`.
 
 ## Run everything in Docker
 

@@ -3,7 +3,7 @@ services:
         image: '${JAHIA_IMAGE}'
         container_name: jahia
         ports:
-            # Another program often has port 8080: set JAHIA_PORT and JAHIA_URL in .env to use another one.
+            # Another program often has port 8080: set JAHIA_PORT in .env to use another one.
             - '${JAHIA_PORT:-8080}:8080'
             - '${JAHIA_DEBUG_PORT:-8000}:8000'
         environment:
@@ -22,14 +22,17 @@ services:
         container_name: cypress
         depends_on:
             - jahia
+        # Cypress uses the network of the Jahia container, so Jahia is at localhost:8080 for it.
+        # The scripts of @jahia/cypress read .env.example inside this container too, and the
+        # JAHIA_URL of that file replaces the one of this file. With a network of its own, the
+        # container would need another URL than a Cypress that runs on the machine of a developer.
+        network_mode: 'service:jahia'
         environment:
             - MANIFEST=${MANIFEST}
             - MODULE_ID=${MODULE_ID}
             - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
-            - JAHIA_URL=http://jahia:8080
+            - JAHIA_URL=http://localhost:8080
             - NEXUS_USERNAME=${NEXUS_USERNAME}
             - NEXUS_PASSWORD=${NEXUS_PASSWORD}
-        networks:
-            - stack
 networks:
     stack:
