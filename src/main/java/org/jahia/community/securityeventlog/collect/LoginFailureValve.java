@@ -31,6 +31,7 @@ public final class LoginFailureValve extends BaseAuthValve {
     static final String EVENT_LOGIN_FAILURE = "LOGIN_FAILURE";
     static final String VALVE_ID = "securityEventLogLoginFailureValve";
     static final String REASON_CREDENTIALS_REJECTED = "credentials_rejected";
+    private static final String ATTR_RECORDED = LoginFailureValve.class.getName() + ".recorded";
 
     private static final String AUTHORIZATION = "Authorization";
     private static final String METHOD_FORM = "form";
@@ -76,6 +77,10 @@ public final class LoginFailureValve extends BaseAuthValve {
     private void recordFailure(AuthValveContext authContext) {
         try {
             HttpServletRequest request = authContext.getRequest();
+            if (request.getAttribute(ATTR_RECORDED) != null) {
+                // Jahia runs the authentication twice for a request to the tools.
+                return;
+            }
             Object result = request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT);
             if (result instanceof String) {
                 if (!LoginEngineAuthValveImpl.OK.equals(result)) {
@@ -101,6 +106,7 @@ public final class LoginFailureValve extends BaseAuthValve {
             event.target(claimedUser);
         }
         eventLog.record(event.build());
+        request.setAttribute(ATTR_RECORDED, Boolean.TRUE);
     }
 
     private static boolean isGuest(AuthValveContext authContext) {

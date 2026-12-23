@@ -1,0 +1,2 @@
+# Lab scenario of the security event log: removes the test user, group and role grant.
+- executeScript: "file:/opt/cortex-provisioning/scenario-cleanup.groovy"

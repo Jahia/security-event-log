@@ -22,7 +22,6 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Set;
-import java.util.function.Supplier;
 
 /**
  * Gives every collector the context of the HTTP request, and records the requests that the settings
@@ -34,15 +33,20 @@ import java.util.function.Supplier;
 @Component(service = AbstractServletFilter.class, immediate = true)
 public class RequestFilter extends AbstractServletFilter {
 
-    /** After the core session filter (-1) and the jahia-sudo filter (-0.5), before the URL rewriting (1). */
-    static final float ORDER = -0.4f;
+    /**
+     * Before the filter of the core that protects the tools (-3): that filter answers a request that it
+     * refuses, and the filters after it never run. {@link RequestUserFilter} gives the user later.
+     */
+    static final float ORDER = -3.5f;
+    static final String REASON_NOT_AUTHENTICATED = "not_authenticated";
+    static final String REASON_NOT_AUTHORIZED = "not_authorized";
 
+    private static final int FIRST_REDIRECT_STATUS = 300;
     private static final int FIRST_ERROR_STATUS = 400;
     private static final int STATUS_UNAUTHORIZED = 401;
     private static final int STATUS_FORBIDDEN = 403;
 
     private SecurityEventLog eventLog;
-    private Supplier<String> currentUser = CurrentUser::name;
 
     public RequestFilter() {
         setFilterName("SecurityEventLogRequestFilter");
@@ -54,11 +58,6 @@ public class RequestFilter extends AbstractServletFilter {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
-    }
-
-    /** For the tests. */
-    void setCurrentUser(Supplier<String> currentUser) {
-        this.currentUser = currentUser;
     }
 
     @Override
@@ -82,7 +81,7 @@ public class RequestFilter extends AbstractServletFilter {
         Settings settings = eventLog.settings();
         String path = pathOf(request);
         WatchedRequest watched = settings.findWatched(request.getMethod(), path);
-        RequestContext previous = RequestContext.open(request, ClientIpResolver.resolve(request, settings), userOf(request));
+        RequestContext previous = RequestContext.open(request, ClientIpResolver.resolve(request, settings), null);
         boolean completed = false;
         try {
             chain.doFilter(servletRequest, servletResponse);
@@ -98,20 +97,26 @@ public class RequestFilter extends AbstractServletFilter {
         }
     }
 
-    private String userOf(HttpServletRequest request) {
-        String user = currentUser.get();
-        return user != null ? user : request.getRemoteUser();
-    }
-
     private void recordWatched(WatchedRequest watched, HttpServletRequest request, String path, int status) {
+        RequestContext context = RequestContext.current();
+        boolean identified = context != null && context.isIdentified();
+        Outcome outcome = outcomeOf(status, identified);
+        // The filter that protects the tools keeps the user that it authenticated in the request.
+        String earlyUser = identified ? null : CurrentUser.nameOfAttribute(request.getAttribute(CurrentUser.ATTR_USER));
         SecurityEvent.Builder event = SecurityEvent.builder(watched.getEventType(),
                         EventNames.CATEGORY_ADMINISTRATION, EventNames.SOURCE_REQUEST)
-                .outcome(outcomeOf(status))
+                .outcome(outcome)
                 .path(path)
                 .sessionRef(SessionRef.of(request))
                 .detail("method", request.getMethod());
         if (status >= 0) {
             event.detail("status", Integer.toString(status));
+        }
+        if (earlyUser != null) {
+            event.actor(earlyUser);
+        }
+        if (outcome == Outcome.DENIED && isRedirect(status)) {
+            event.reason(earlyUser == null ? REASON_NOT_AUTHENTICATED : REASON_NOT_AUTHORIZED);
         }
         eventLog.record(event.build());
     }
@@ -127,11 +132,19 @@ public class RequestFilter extends AbstractServletFilter {
         return response instanceof HttpServletResponse ? ((HttpServletResponse) response).getStatus() : 0;
     }
 
-    /** A status of -1 means that the request ended with an exception. */
-    static Outcome outcomeOf(int status) {
-        if (status == STATUS_UNAUTHORIZED || status == STATUS_FORBIDDEN) {
+    /**
+     * @param status     the status of the response, or -1 when the request ended with an exception
+     * @param identified false when a filter answered before the authentication of Jahia
+     * @return denied for a refusal, and for a redirect that was sent before the authentication
+     */
+    static Outcome outcomeOf(int status, boolean identified) {
+        if (status == STATUS_UNAUTHORIZED || status == STATUS_FORBIDDEN || (isRedirect(status) && !identified)) {
             return Outcome.DENIED;
         }
         return status < 0 || status >= FIRST_ERROR_STATUS ? Outcome.FAILURE : Outcome.SUCCESS;
+    }
+
+    private static boolean isRedirect(int status) {
+        return status >= FIRST_REDIRECT_STATUS && status < FIRST_ERROR_STATUS;
     }
 }

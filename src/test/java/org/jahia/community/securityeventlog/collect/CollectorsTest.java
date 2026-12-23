@@ -225,16 +225,43 @@ public class CollectorsTest {
     }
 
     @Test
-    public void recordsALogoutWithTheUserOfTheRequest() {
+    public void recordsALogoutWithTheUserThatTheSessionHolds() {
+        HttpServletRequest request = request("198.51.100.5");
+        HttpSession session = mock(HttpSession.class);
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn("bob");
+        when(session.getId()).thenReturn("abc");
+        when(session.getAttribute(CurrentUser.ATTR_USER)).thenReturn(user);
+        when(request.getSession(false)).thenReturn(session);
         Map<String, Object> properties = new HashMap<>();
-        properties.put("request", request("198.51.100.5"));
+        properties.put("request", request);
 
         loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGOUT, properties));
 
         SecurityEvent event = log.single();
         assertEquals("LOGOUT", event.getEventType());
-        assertEquals("alice", event.getActor());
+        assertEquals("bob", event.getActor());
         assertEquals("198.51.100.5", event.getSourceIp());
+    }
+
+    @Test
+    public void recordsALogoutWithTheUserOfTheThreadWhenTheSessionHasNone() {
+        HttpServletRequest noSession = request("198.51.100.5");
+        HttpServletRequest invalidSession = request("198.51.100.5");
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(CurrentUser.ATTR_USER)).thenThrow(new IllegalStateException("invalid"));
+        when(invalidSession.getSession(false)).thenReturn(session);
+        Map<String, Object> first = new HashMap<>();
+        first.put("request", noSession);
+        Map<String, Object> second = new HashMap<>();
+        second.put("request", invalidSession);
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGOUT, first));
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGOUT, second));
+
+        assertEquals(2, log.events().size());
+        assertEquals("alice", log.events().get(0).getActor());
+        assertEquals("alice", log.events().get(1).getActor());
     }
 
     // --- modules and configurations ---

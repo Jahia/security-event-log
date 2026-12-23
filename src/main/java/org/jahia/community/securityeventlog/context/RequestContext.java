@@ -13,11 +13,13 @@ public final class RequestContext {
     private final HttpServletRequest request;
     private final String clientIp;
     private final String user;
+    private final boolean identified;
 
-    private RequestContext(HttpServletRequest request, String clientIp, String user) {
+    private RequestContext(HttpServletRequest request, String clientIp, String user, boolean identified) {
         this.request = request;
         this.clientIp = clientIp;
         this.user = user;
+        this.identified = identified;
     }
 
     /**
@@ -30,8 +32,20 @@ public final class RequestContext {
      */
     public static RequestContext open(HttpServletRequest request, String clientIp, String user) {
         RequestContext previous = CURRENT.get();
-        CURRENT.set(new RequestContext(request, clientIp, user));
+        CURRENT.set(new RequestContext(request, clientIp, user, false));
         return previous;
+    }
+
+    /**
+     * Records that Jahia authenticated the request of the current thread. Does nothing outside a request.
+     *
+     * @param user the name of the user of the request, or null for a guest
+     */
+    public static void identify(String user) {
+        RequestContext current = CURRENT.get();
+        if (current != null) {
+            CURRENT.set(new RequestContext(current.request, current.clientIp, user, true));
+        }
     }
 
     /** Puts back the context that {@link #open} returned. A null context clears the thread. */
@@ -59,5 +73,10 @@ public final class RequestContext {
     /** @return the name of the user that the request runs as, or null for a guest */
     public String getUser() {
         return user;
+    }
+
+    /** @return true when the request went through the authentication of Jahia, also as a guest */
+    public boolean isIdentified() {
+        return identified;
     }
 }

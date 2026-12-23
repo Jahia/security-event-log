@@ -38,6 +38,7 @@ public class RequestCollectorsTest {
 
     private RecordingLog log;
     private RequestFilter filter;
+    private RequestUserFilter userFilter;
     private LoginFailureValve valve;
 
     @Before
@@ -45,8 +46,10 @@ public class RequestCollectorsTest {
         log = new RecordingLog();
         filter = new RequestFilter();
         filter.setEventLog(log);
-        filter.setCurrentUser(() -> "alice");
         filter.init((javax.servlet.FilterConfig) null);
+        userFilter = new RequestUserFilter();
+        userFilter.setCurrentUser(() -> "alice");
+        userFilter.init((javax.servlet.FilterConfig) null);
         valve = new LoginFailureValve();
         valve.setEventLog(log);
     }
@@ -54,6 +57,7 @@ public class RequestCollectorsTest {
     @After
     public void clearThread() {
         filter.destroy();
+        userFilter.destroy();
         RequestContext.restore(null);
     }
 
@@ -72,37 +76,62 @@ public class RequestCollectorsTest {
         return response;
     }
 
-    // --- the servlet filter ---
+    /** The rest of the chain when Jahia authenticates the request: the second filter of the module runs. */
+    private FilterChain authenticated(FilterChain next) {
+        return (req, res) -> userFilter.doFilter(req, res, next);
+    }
+
+    // --- the servlet filters ---
 
     @Test
     public void givesTheContextOfTheRequestToTheRestOfTheChainThenClearsIt() throws IOException, ServletException {
         HttpServletRequest request = request("GET", "/cms", "/render/live/en/sites/acme/home.html");
-        AtomicReference<RequestContext> seen = new AtomicReference<>();
-        FilterChain chain = (req, res) -> seen.set(RequestContext.current());
+        AtomicReference<RequestContext> early = new AtomicReference<>();
+        AtomicReference<RequestContext> late = new AtomicReference<>();
+        FilterChain chain = (req, res) -> {
+            early.set(RequestContext.current());
+            authenticated((req2, res2) -> late.set(RequestContext.current())).doFilter(req, res);
+        };
 
         filter.doFilter(request, response(200), chain);
 
-        assertEquals("alice", seen.get().getUser());
-        assertEquals("198.51.100.5", seen.get().getClientIp());
+        assertNull(early.get().getUser());
+        assertFalse(early.get().isIdentified());
+        assertEquals("198.51.100.5", early.get().getClientIp());
+        assertEquals("alice", late.get().getUser());
+        assertTrue(late.get().isIdentified());
+        assertEquals("198.51.100.5", late.get().getClientIp());
         assertNull(RequestContext.current());
         assertTrue(log.events().isEmpty());
     }
 
     @Test
     public void usesTheUserOfTheContainerWhenJahiaKnowsNone() throws IOException, ServletException {
-        filter.setCurrentUser(() -> null);
+        userFilter.setCurrentUser(() -> null);
         HttpServletRequest request = request("GET", "/modules", "/tools/index.jsp");
         when(request.getRemoteUser()).thenReturn("toolsAdmin");
         AtomicReference<RequestContext> seen = new AtomicReference<>();
 
-        filter.doFilter(request, response(200), (req, res) -> seen.set(RequestContext.current()));
+        filter.doFilter(request, response(200), authenticated((req, res) -> seen.set(RequestContext.current())));
 
         assertEquals("toolsAdmin", seen.get().getUser());
     }
 
     @Test
+    public void identifiesNothingOutsideARequestOfTheModule() throws IOException, ServletException {
+        FilterChain chain = mock(FilterChain.class);
+        HttpServletRequest request = request("GET", "/cms", "/render");
+
+        userFilter.doFilter(request, response(200), chain);
+        userFilter.doFilter(mock(ServletRequest.class), mock(ServletResponse.class), chain);
+
+        assertNull(RequestContext.current());
+        verify(chain).doFilter(any(HttpServletRequest.class), any());
+    }
+
+    @Test
     public void recordsACallToTheProvisioningApi() throws IOException, ServletException {
-        filter.doFilter(request("POST", "/modules", "/api/provisioning"), response(200), mock(FilterChain.class));
+        filter.doFilter(request("POST", "/modules", "/api/provisioning"), response(200), authenticated(mock(FilterChain.class)));
 
         SecurityEvent event = log.single();
         assertEquals("PROVISIONING_API_CALL", event.getEventType());
@@ -142,12 +171,51 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void recordsAWatchedRequestThatJahiaSendsToTheLoginPageAsDenied() throws IOException, ServletException {
+        // The filter of the core that protects the tools answers, so the second filter never runs.
+        filter.doFilter(request("POST", "/modules/tools/groovyConsole.jsp", null), response(302), mock(FilterChain.class));
+
+        SecurityEvent event = log.single();
+        assertEquals("GROOVY_CONSOLE_EXECUTION", event.getEventType());
+        assertEquals(Outcome.DENIED, event.getOutcome());
+        assertEquals(RequestFilter.REASON_NOT_AUTHENTICATED, event.getReason());
+        assertEquals("302", event.getDetail().get("status"));
+    }
+
+    @Test
+    public void namesTheUserThatTheEarlyAccessCheckRefuses() throws IOException, ServletException {
+        HttpServletRequest request = request("POST", "/modules/tools/groovyConsole.jsp", null);
+        org.jahia.services.usermanager.JahiaUser user = mock(org.jahia.services.usermanager.JahiaUser.class);
+        when(user.getUsername()).thenReturn("bob");
+        when(request.getAttribute(CurrentUser.ATTR_USER)).thenReturn(user);
+
+        filter.doFilter(request, response(302), mock(FilterChain.class));
+
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.DENIED, event.getOutcome());
+        assertEquals("bob", event.getActor());
+        assertEquals(RequestFilter.REASON_NOT_AUTHORIZED, event.getReason());
+    }
+
+    @Test
+    public void recordsARedirectAfterTheAuthenticationAsASuccess() throws IOException, ServletException {
+        filter.doFilter(request("POST", "/modules/tools/groovyConsole.jsp", null), response(302), authenticated(mock(FilterChain.class)));
+
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.SUCCESS, event.getOutcome());
+        assertNull(event.getReason());
+    }
+
+    @Test
     public void mapsTheStatusOfAResponseToAnOutcome() {
-        assertEquals(Outcome.SUCCESS, RequestFilter.outcomeOf(302));
-        assertEquals(Outcome.DENIED, RequestFilter.outcomeOf(403));
-        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(500));
-        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(404));
-        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(-1));
+        assertEquals(Outcome.SUCCESS, RequestFilter.outcomeOf(200, false));
+        assertEquals(Outcome.SUCCESS, RequestFilter.outcomeOf(302, true));
+        assertEquals(Outcome.DENIED, RequestFilter.outcomeOf(302, false));
+        assertEquals(Outcome.DENIED, RequestFilter.outcomeOf(403, true));
+        assertEquals(Outcome.DENIED, RequestFilter.outcomeOf(401, false));
+        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(500, true));
+        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(404, false));
+        assertEquals(Outcome.FAILURE, RequestFilter.outcomeOf(-1, true));
     }
 
     @Test
@@ -226,6 +294,21 @@ public class RequestCollectorsTest {
         assertEquals("basic", event.getDetail().get("method"));
         assertNull(event.getTarget());
         assertEquals(1, event.getDetail().size());
+    }
+
+    @Test
+    public void recordsOneFailureWhenJahiaAuthenticatesARequestTwice() throws PipelineException {
+        HttpServletRequest request = request("GET", "/modules", "/tools/index.jsp");
+        when(request.getHeader("Authorization")).thenReturn("Basic Ym9iOmh1bnRlcjI=");
+        java.util.Map<String, Object> attributes = new java.util.HashMap<>();
+        doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1)))
+                .when(request).setAttribute(any(), any());
+        when(request.getAttribute(any())).thenAnswer(invocation -> attributes.get(invocation.<String>getArgument(0)));
+
+        valve.invoke(authContext(request), mock(ValveContext.class));
+        valve.invoke(authContext(request), mock(ValveContext.class));
+
+        assertEquals(1, log.events().size());
     }
 
     @Test

@@ -14,6 +14,7 @@ import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
 import java.util.function.Supplier;
 
 /**
@@ -72,7 +73,26 @@ public class LoginEventHandler implements EventHandler {
     private void recordLogout(Event event) {
         Object request = event.getProperty("request");
         HttpServletRequest httpRequest = request instanceof HttpServletRequest ? (HttpServletRequest) request : null;
-        eventLog.record(newEvent(EVENT_LOGOUT, httpRequest).actor(currentUser.get()).build());
+        eventLog.record(newEvent(EVENT_LOGOUT, httpRequest).actor(userOf(httpRequest)).build());
+    }
+
+    /**
+     * The event admin service can call this handler from another thread than the one of the request, so
+     * the user of the thread is not enough: the session still holds the user when the event is sent.
+     */
+    private String userOf(HttpServletRequest request) {
+        HttpSession session = request == null ? null : request.getSession(false);
+        if (session != null) {
+            try {
+                String user = CurrentUser.nameOfAttribute(session.getAttribute(CurrentUser.ATTR_USER));
+                if (user != null) {
+                    return user;
+                }
+            } catch (IllegalStateException e) {
+                // The session is already invalid: use the user of the thread.
+            }
+        }
+        return currentUser.get();
     }
 
     private SecurityEvent.Builder newEvent(String eventType, HttpServletRequest request) {
