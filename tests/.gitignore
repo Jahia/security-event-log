@@ -1,0 +1,7 @@
+artifacts
+cypress/videos
+.env
+node_modules/
+results/
+run-artifacts
+.yarn/

@@ -1,0 +1,4 @@
+# The module needs no site and no other module. The scripts of @jahia/cypress install the module
+# itself, from the artifacts folder, after this manifest.
+- karafCommand: "log:log 'security-event-log: start of the provisioning of the tests'"
+- karafCommand: "log:log 'security-event-log: end of the provisioning of the tests'"

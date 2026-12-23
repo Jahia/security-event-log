@@ -335,10 +335,15 @@ detection rules of your SIEM.
 
 The unit tests run with `mvn test`. They are 157 tests, and JaCoCo reports a line coverage of 96 %.
 
+The folder `tests` contains an end-to-end suite of 23 Cypress tests, which uses the `@jahia/cypress`
+harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
+for the event. Three specs act as a user who is not `root`. [`tests/README.md`](tests/README.md)
+gives the commands.
+
 The folder `tests/lab` contains a scenario for a Jahia lab of Cortex. The scenario creates two test
 users, changes their rights, calls the administration endpoints and removes the users. The script
 `verify.py` then checks that the log contains 32 expected events. It also checks that no line
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
-The scenario passed on Jahia 8.2.3.12 on a standalone node. No test covers a cluster, a single
+The Cypress suite and the scenario passed on Jahia 8.2.3.12 on a standalone node. No test covers a cluster, a single
 sign-on login, or the rotation of the file on a real server.

@@ -1,0 +1,109 @@
+# End-to-end tests
+
+The Cypress specs of this folder run against a Jahia server that has the module. They use the
+`@jahia/cypress` harness, as the other Jahia modules do. Docker runs Jahia, and Docker or your local
+Node.js runs Cypress.
+
+The folder `lab/` is a second, older check. It is a shell scenario for a lab of the Cortex harness,
+and the Cypress specs do not use it.
+
+## What the specs check
+
+Each spec does an action, then reads the log file of the module and looks for the event.
+
+| Spec | Events |
+| --- | --- |
+| `01-loginEvents.cy.ts` | `LOGIN_FAILURE` for a wrong password, for an unknown user and for Basic credentials. `LOGIN_SUCCESS` and `LOGOUT` of a user who is not an administrator. |
+| `02-accountEvents.cy.ts` | `USER_CREATED`, `USER_UPDATED`, `USER_DELETED`, `GROUP_CREATED`, `GROUP_MEMBER_ADDED`, `ACL_ENTRY_ADDED` and `ACL_ENTRY_REMOVED`. |
+| `03-privilegedToolEvents.cy.ts` | `PROVISIONING_API_CALL` and `GROOVY_CONSOLE_EXECUTION`, with the outcomes `success` and `denied`. |
+| `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
+| `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
+
+The specs also check that the log contains no password, no session identifier, no script text and
+no configuration value. Each of these values is random, so a spec can search the whole log for it.
+
+Three specs act as a user who is not `root`. The user `root` passes every access check of Jahia.
+A test as `root` therefore proves nothing about a refused request, or about the actor of an event.
+
+## How a spec reads the log
+
+The module has no HTTP API, and its file is in the container of Jahia. The file is readable by the
+user of Jahia only. The specs read it with the Groovy script
+`cypress/fixtures/groovy/readSecurityEvents.groovy`, which the provisioning API of Jahia runs. The
+helpers are in `cypress/utils/securityEvents.ts`.
+
+Each read is a call of the provisioning API, so each read adds a `PROVISIONING_API_CALL` event to
+the log. For that reason, a spec reads the number of lines before its action, and looks for its
+event after that line.
+
+The module writes its file from another thread. The helper `findEvent` reads the log again every
+half second, for 10 seconds, until the event is there.
+
+## Requirements
+
+- Docker, with Docker Compose.
+- Node.js 22 and Yarn Classic 1.22. The file `yarn.lock` has the format of Yarn Classic. Yarn 4
+  rewrites it in another format, and the test image cannot read that format.
+- A Jahia Enterprise license. Put its base64 text in the `JAHIA_LICENSE` variable, or put the file
+  at `/tmp/license.xml`.
+- The module, built with `mvn clean install` in the parent folder. The script `ci.build.sh` copies
+  `../target/*-SNAPSHOT.jar` to `artifacts/`.
+
+## Configuration
+
+The scripts read the file `.env` when it exists, and the file `.env.example` if not. Git ignores
+`.env`. Keep a secret, such as the license, in `.env` or in your shell, and never in
+`.env.example`.
+
+| Variable | Value in `.env.example` | Meaning |
+| --- | --- | --- |
+| `MANIFEST` | `provisioning-manifest-build.yml` | The provisioning manifest that the harness runs before the specs. |
+| `TESTS_IMAGE` | `jahia/security-event-log:latest` | The name of the Cypress image that `ci.build.sh` builds. |
+| `JAHIA_IMAGE` | `jahia/jahia-ee:8.2.3.12` | The Jahia image under test. |
+| `JAHIA_CLUSTER_ENABLED` | `false` | The specs use one Jahia node. |
+| `MODULE_ID` | `security-event-log` | The harness stops when Jahia does not have this module. |
+| `JAHIA_URL` | `http://localhost:8080` | The URL of Jahia for a Cypress that runs on your machine. |
+| `JAHIA_PORT` | `8080` | The port of your machine for Jahia. |
+| `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. |
+| `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only. |
+| `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
+
+If another program uses port 8080, set `JAHIA_PORT` and `JAHIA_URL` to another port in `.env`.
+
+## Run everything in Docker
+
+The continuous integration uses this method.
+
+```bash
+bash ci.build.sh      # build the Cypress image, with the module from ../target
+bash ci.startup.sh    # start Jahia, install the module, run the specs
+```
+
+Run `ci.build.sh` again after each change in this folder. If you do not, the image has the old
+files.
+
+The reports are in `results/`. To stop and remove the containers, run `docker-compose down`.
+
+## Run Cypress on your machine
+
+Use this method to write or debug a spec.
+
+```bash
+yarn                      # install the dependencies, with Yarn Classic
+./ci.startup.sh notests   # start Jahia only
+./env.run.sh              # install the module and run the specs one time
+source set-env.sh         # export the variables, in each new terminal
+yarn e2e:debug            # open the Cypress runner
+```
+
+To run the specs against a Jahia server that is already running, set `JAHIA_URL` and
+`SUPER_USER_PASSWORD` in your shell and run `yarn e2e:ci`. The server must have the module.
+
+## Limits
+
+- The specs use one Jahia node. No spec covers a cluster.
+- The specs use the default configuration of the module. No spec covers file rotation, the size
+  limit, `clientIpHeader` or `trustedProxies`. The unit tests cover them.
+- The specs leave nothing on the server but log lines. They delete the users, the group and the
+  configuration that they create.
+- The spec `04-platformEvents.cy.ts` stops and starts the module `tags`.
