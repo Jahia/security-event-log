@@ -146,7 +146,7 @@ the group. The `detail` object gives the type of the entry (`GRANT` or `DENY`) a
 | `MODULE_STARTED`, `MODULE_STOPPED` | A bundle was started or stopped after the start of Jahia. | 8.32 Change management |
 | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED` | An OSGi configuration was created, changed or deleted. The `target` field is its PID. | 8.9 Configuration management |
 | `PROVISIONING_API_CALL` | A client sent a `POST` request to the provisioning API. | 8.18 Use of privileged utility programs |
-| `GROOVY_CONSOLE_EXECUTION` | A client sent a `POST` request to the Groovy console of the tools. | 8.18 Use of privileged utility programs |
+| `GROOVY_CONSOLE_EXECUTION` | A client asked the Groovy console of the tools to run a script, with any HTTP method. | 8.18 Use of privileged utility programs |
 
 The two request events come from the configuration key `watchedRequests`, and you can add other
 endpoints to that key. The `outcome` of a request event comes from the HTTP status:
@@ -178,8 +178,12 @@ The module does not write a password, a token, a session identifier, a cookie or
   configuration.
 - The module reads the method, the path and the status of an HTTP request. It does not read the
   query string, the body or the headers, apart from the name of the `Authorization` scheme.
-- The module drops a `detail` field whose name contains a word such as `password`, `secret`,
-  `token`, `cookie`, `credential` or `digest`.
+- The module cuts the user name of a failed login at 100 characters.
+- For an event of another module, the module drops a `detail` field whose name can be the name of
+  a secret. Examples of such names are `password`, `secret`, `token`, `cookie` and `digest`.
+
+The module cannot prove that a free text field of another module contains no secret. The module
+that posts an event is responsible for the values of `target` and `reason`.
 
 Set `logFailedLoginName` to `false` if your users sometimes type a password in the user name field
 of the login form.
@@ -195,7 +199,9 @@ of Jahia. Jahia applies a change of this file without a restart. Each key is opt
 | `directory` | empty | The folder of the log file. An empty value means the log folder of Jahia. |
 | `fileName` | `security-events.log` | The name of the active log file. |
 | `maxFileSizeMb` | `50` | The module rotates the file when it reaches this size, and when the UTC day changes. |
-| `retentionDays` | `0` | The number of days that the module keeps a rotated file. The value `0` keeps every file. |
+| `retentionDays` | `0` | The number of days that the module keeps a rotated file. The value `0` sets no limit of age. |
+| `maxTotalSizeMb` | `2048` | The largest total size of the rotated files. The value `0` sets no limit of size. |
+| `filePermissions` | `rw-------` | The POSIX permissions of each log file. |
 | `queueSize` | `10000` | The number of events that can wait for the disk. |
 | `clientIpHeader` | empty | The header in which a reverse proxy gives the address of the client. |
 | `trustedProxies` | empty | The addresses or CIDR ranges of the reverse proxies, separated by commas. |
@@ -207,11 +213,24 @@ The default value of `watchedRequests` is
 The method `*` matches every method. A path matches the same path and every path below it. To
 record no request, keep the key and give it an empty value.
 
+A rule can end with `?name=value`. The rule then records only the requests in which the parameter
+`name` has this value. The default rule of the Groovy console uses `?runScript=true`. The
+console runs a script when a `GET` request or a `POST` request has this parameter.
+
 ## The log files
 
-The module creates the active file with read and write access for the user of Jahia only. The
-module renames the active file to `security-events-<date>.<number>.log` when the UTC day changes,
-and when the file reaches `maxFileSizeMb`.
+The module creates the active file with read and write access for the user of Jahia only. If the
+collector of your SIEM runs as another user of the same group, set `filePermissions` to
+`rw-r-----`. The module refuses to write to a symbolic link.
+
+The module renames the active file to `security-events-<date>.<number>.log` when the UTC day
+changes, and when the file reaches `maxFileSizeMb`. Do not rotate the file with another tool, such
+as `logrotate`.
+
+Each failed login adds a line, and a client needs no account to fail a login. For that reason, the
+rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than
+the limit, the module deletes the oldest ones and writes a warning in the log of Jahia. Collect
+the file continuously, so that the SIEM has each event before the module deletes its file.
 
 The module does not send events over the network. Use the file collector of your SIEM to read the
 active file, for example Filebeat, the Datadog Agent or the `imfile` module of rsyslog. Configure
@@ -260,12 +279,16 @@ void recordFactorReset(String administrator, String user, String clientAddress) 
 The contract of the topic is version 1.0, and it has these rules:
 
 - The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
-  with a letter.
+  with a letter. The module refuses a type that starts with `AUDIT_`.
 - These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
   `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
 - The `outcome` value is `success`, `failure` or `denied`. The default is `success`.
 - The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
-  time at which Security Event Log received the event.
+  time at which Security Event Log received the event. When the event gives a `timestamp`, the field
+  `detail.receivedAt` gives the time of reception.
+- The `sessionRef` value is the SHA-256 hash of the session identifier, as 64 lowercase hexadecimal
+  characters. The module ignores another value.
+- The module removes from `path` the query string and everything after a `;` or a `#` character.
 - Every other property becomes a field of `detail`. The module accepts 20 such fields for one
   event.
 - A property value is a `String`, a `Number` or a `Boolean`. The module ignores a value of another
@@ -277,11 +300,12 @@ Use `postEvent`, which is asynchronous, so that the log never slows the module t
 Event Admin service delivers the event on another thread than the thread of the HTTP request. For
 that reason, the module that posts must give `actor` and `sourceIp` itself.
 
-Do not post a secret, and do not post a request or a session object. For `sessionRef`, post the
-SHA-256 hash of the session identifier in hexadecimal.
+Do not post a secret, and do not post a request or a session object.
 
-Every bundle of the Jahia server can post to this topic. The value `eventadmin` in the `source`
-field shows that an event came from the topic and not from a collector of this module.
+Every bundle of the Jahia server can post to this topic, also with the type of an event of the
+Jahia core, such as `LOGIN_SUCCESS`. The value `eventadmin` in the `source` field shows that an
+event came from the topic and not from a collector of this module. Use the `source` field in the
+detection rules of your SIEM.
 
 ## Limits
 
@@ -302,10 +326,14 @@ field shows that an event came from the topic and not from a collector of this m
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
   attributes of `jahia-sudo`. No test covers this case with `jahia-sudo` installed.
+- **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
+  request that Jahia authenticates at that moment can run one authentication valve twice.
+- **Other tools.** The default rules watch the provisioning API and the Groovy console. The other
+  pages of the Jahia tools are recorded only if you add a rule for them to `watchedRequests`.
 
 ## Tests
 
-The unit tests run with `mvn test`. They are 129 tests, and JaCoCo reports a line coverage of 96 %.
+The unit tests run with `mvn test`. They are 157 tests, and JaCoCo reports a line coverage of 96 %.
 
 The folder `tests/lab` contains a scenario for a Jahia lab of Cortex. The scenario creates two test
 users, changes their rights, calls the administration endpoints and removes the users. The script
