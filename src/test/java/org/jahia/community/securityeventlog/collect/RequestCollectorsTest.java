@@ -63,6 +63,7 @@ public class RequestCollectorsTest {
 
     private static HttpServletRequest request(String method, String servletPath, String pathInfo) {
         HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getParameter("runScript")).thenReturn("true");
         when(request.getMethod()).thenReturn(method);
         when(request.getServletPath()).thenReturn(servletPath);
         when(request.getPathInfo()).thenReturn(pathInfo);
@@ -207,6 +208,36 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void neverFailsARequestWhenTheLogFails() throws IOException, ServletException {
+        org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(broken.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doThrow(new IllegalStateException("disk")).when(broken).record(any());
+        filter.setEventLog(broken);
+        FilterChain chain = mock(FilterChain.class);
+        HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
+        HttpServletResponse response = response(200);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        assertNull(RequestContext.current());
+    }
+
+    @Test
+    public void recordsAScriptRunThatAClientSendsWithGetAndNoViewOfTheConsole() throws IOException, ServletException {
+        HttpServletRequest run = request("GET", "/modules/tools/groovyConsole.jsp", null);
+        HttpServletRequest view = request("GET", "/modules/tools/groovyConsole.jsp", null);
+        when(view.getParameter("runScript")).thenReturn(null);
+
+        filter.doFilter(view, response(200), authenticated(mock(FilterChain.class)));
+        filter.doFilter(run, response(200), authenticated(mock(FilterChain.class)));
+
+        SecurityEvent event = log.single();
+        assertEquals("GROOVY_CONSOLE_EXECUTION", event.getEventType());
+        assertEquals("GET", event.getDetail().get("method"));
+    }
+
+    @Test
     public void mapsTheStatusOfAResponseToAnOutcome() {
         assertEquals(Outcome.SUCCESS, RequestFilter.outcomeOf(200, false));
         assertEquals(Outcome.SUCCESS, RequestFilter.outcomeOf(302, true));
@@ -255,6 +286,17 @@ public class RequestCollectorsTest {
         assertEquals("198.51.100.5", event.getSourceIp());
         assertEquals("valve", event.getSource());
         assertEquals("form", event.getDetail().get("method"));
+    }
+
+    @Test
+    public void cutsALongNameOfAFailedLogin() throws PipelineException {
+        HttpServletRequest request = request("POST", "/cms", "/login");
+        when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.UNKNOWN_USER);
+        when(request.getParameter("username")).thenReturn("x".repeat(300));
+
+        valve.invoke(authContext(request), mock(ValveContext.class));
+
+        assertEquals("x".repeat(100) + "(+200)", log.single().getTarget());
     }
 
     @Test

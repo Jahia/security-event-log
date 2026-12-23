@@ -78,11 +78,20 @@ public class JcrChangeListener extends DefaultEventListener {
                 }
             }
             for (MappedChange mapped : JcrEventMapper.map(changes)) {
-                record(mapped, session, userId);
+                recordSafely(mapped, session, userId);
             }
         } catch (RepositoryException | RuntimeException e) {
             // A failure of the log must never fail the save of the change.
-            LOGGER.warn("Cannot record a change of the repository in the security event log: {}", e.toString());
+            LOGGER.warn("Cannot record the changes of a save in the security event log", e);
+        }
+    }
+
+    private void recordSafely(MappedChange mapped, JCRSessionWrapper session, String userId) {
+        try {
+            record(mapped, session, userId);
+        } catch (RuntimeException e) {
+            // The other events of the save are still recorded.
+            LOGGER.warn("Cannot record a change of {} in the security event log", mapped.getNodePath(), e);
         }
     }
 
@@ -140,7 +149,7 @@ public class JcrChangeListener extends DefaultEventListener {
                             Boolean.toString(node.getProperty(property).getBoolean()));
                 }
             }
-        } catch (RepositoryException e) {
+        } catch (RepositoryException | RuntimeException e) {
             // The event is recorded without the detail.
             LOGGER.debug("Cannot read the detail of {}", mapped.getNodePath(), e);
         }

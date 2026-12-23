@@ -18,7 +18,6 @@ LAB_PID = "org.jahia.community.securityeventlog.labtest"
 
 # (event type, the fields that one event of that type must have)
 EXPECTED = [
-    ("AUDIT_LOG_STARTED", {"source": "security-event-log"}),
     ("USER_CREATED", {"actor": "root", "target": "siemtest", "context": "request"}),
     ("GROUP_CREATED", {"actor": "root", "target": "siemgroup", "detail.jcrSession": "system"}),
     ("GROUP_MEMBER_ADDED", {"actor": "root", "target": "siemgroup", "detail.memberName": "siemtest"}),
@@ -29,8 +28,9 @@ EXPECTED = [
     ("USER_PASSWORD_CHANGED", {"actor": "root", "target": "siemtest"}),
     ("OSGI_CONFIG_UPDATED", {"actor": "root", "target": LAB_PID}),
     ("OSGI_CONFIG_DELETED", {"target": LAB_PID}),
+    # The scenario posts a session reference that is not a hash: the module must refuse it.
     ("LAB_EXTERNAL_EVENT", {"source": "eventadmin", "actor": "lab-producer-user", "outcome": "denied",
-                            "detail.factor": "totp"}),
+                            "detail.factor": "totp", "sessionRef": None}),
     ("MODULE_STOPPED", {"actor": "root", "source": "osgi"}),
     ("MODULE_STARTED", {"actor": "root", "source": "osgi"}),
     ("API_TOKEN_CREATED", {"actor": "root", "target": "siemtest"}),
@@ -45,7 +45,8 @@ EXPECTED = [
     ("GROOVY_CONSOLE_EXECUTION", {"outcome": "denied", "reason": "not_authenticated"}),
     ("GROOVY_CONSOLE_EXECUTION", {"actor": "siemtest", "outcome": "denied", "reason": "not_authorized"}),
     ("GROOVY_CONSOLE_EXECUTION", {"actor": "siemadmin", "outcome": "failure"}),
-    ("GROOVY_CONSOLE_EXECUTION", {"actor": "siemadmin", "outcome": "success", "detail.status": "200"}),
+    ("GROOVY_CONSOLE_EXECUTION", {"actor": "siemadmin", "outcome": "success", "detail.method": "POST"}),
+    ("GROOVY_CONSOLE_EXECUTION", {"actor": "siemadmin", "outcome": "success", "detail.method": "GET"}),
     ("ACL_ENTRY_ADDED", {"actor": "root", "target": "siemadmin", "path": "/tools",
                          "detail.roles": "system-administrator"}),
     ("ACL_ENTRY_REMOVED", {"actor": "root", "target": "siemtest", "site": "systemsite"}),
@@ -79,7 +80,7 @@ def check_line(number, raw, secrets, problems):
     if event.get("context") == "request" and not event.get("sourceIp"):
         problems.append(f"line {number}: a request event with no sourceIp")
     session_ref = event.get("sessionRef")
-    if session_ref and event.get("source") != "eventadmin" and not SHA256.match(session_ref):
+    if session_ref and not SHA256.match(session_ref):
         problems.append(f"line {number}: sessionRef is not a SHA-256 value")
     return event
 

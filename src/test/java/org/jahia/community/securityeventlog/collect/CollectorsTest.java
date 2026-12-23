@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 public class CollectorsTest {
 
     private static final String EXTERNAL_TOPIC = "org/jahia/community/security/audit/";
+    private static final String SESSION_HASH = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     private RecordingLog log;
 
@@ -71,7 +72,7 @@ public class CollectorsTest {
         properties.put("sourceIp", "203.0.113.9");
         properties.put("outcome", "denied");
         properties.put("reason", "limit");
-        properties.put("sessionRef", "abc123");
+        properties.put("sessionRef", SESSION_HASH);
         properties.put("effectiveUser", "root");
         properties.put("timestamp", "2026-12-23T09:00:00Z");
         properties.put("category", "session");
@@ -92,7 +93,8 @@ public class CollectorsTest {
         assertEquals("203.0.113.9", event.getSourceIp());
         assertEquals(Outcome.DENIED, event.getOutcome());
         assertEquals("limit", event.getReason());
-        assertEquals("abc123", event.getSessionRef());
+        assertEquals(SESSION_HASH, event.getSessionRef());
+        assertTrue(event.getDetail().containsKey(ExternalEventHandler.DETAIL_RECEIVED_AT));
         assertEquals(Instant.parse("2026-12-23T09:00:00Z"), event.getTimestamp());
         assertEquals("3", event.getDetail().get("count"));
         assertEquals("true", event.getDetail().get("forced"));
@@ -144,6 +146,35 @@ public class CollectorsTest {
         assertEquals(Outcome.SUCCESS, event.getOutcome());
         assertEquals("request", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
         assertEquals(1, event.getDetail().size());
+    }
+
+    @Test
+    public void refusesASessionReferenceThatIsNotAHash() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("sessionRef", "A1B2C3D4E5F60718293A4B5C6D7E8F90");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "SESSION_TERMINATED", properties));
+
+        SecurityEvent event = log.single();
+        assertNull(event.getSessionRef());
+        assertEquals("sessionRef", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+        assertFalse(event.getDetail().containsValue("A1B2C3D4E5F60718293A4B5C6D7E8F90"));
+    }
+
+    @Test
+    public void cutsThePathOfAnExternalEventBeforeItsQuery() {
+        assertEquals("/cms/reset", ExternalEventHandler.withoutQuery("/cms/reset?code=abc"));
+        assertEquals("/cms/reset", ExternalEventHandler.withoutQuery("/cms/reset;jsessionid=abc"));
+        assertEquals("/cms/reset", ExternalEventHandler.withoutQuery("/cms/reset#abc"));
+        assertEquals("/cms/reset", ExternalEventHandler.withoutQuery("/cms/reset"));
+        assertNull(ExternalEventHandler.withoutQuery(null));
+    }
+
+    @Test
+    public void refusesAnExternalEventThatTakesTheNameOfAnEventOfTheLogItself() {
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "AUDIT_LOG_STOPPED", new HashMap<String, Object>()));
+
+        assertTrue(log.events().isEmpty());
     }
 
     @Test

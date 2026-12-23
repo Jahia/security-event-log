@@ -7,6 +7,9 @@ import java.net.UnknownHostException;
 public final class IpLiterals {
 
     private static final int MAX_LENGTH = 45;
+    private static final int IPV4_PARTS = 4;
+    private static final int MAX_PART_LENGTH = 3;
+    private static final int MAX_PART_VALUE = 255;
 
     private IpLiterals() {
         // static helpers only
@@ -42,6 +45,20 @@ public final class IpLiterals {
             }
         }
         // Without a colon the text must be the four parts of an IPv4 address: "1" or "1.2" is a name form.
-        return colon || dots == 3;
+        return colon || (dots == IPV4_PARTS - 1 && hasIpv4Parts(text));
+    }
+
+    /** A part that is not a number from 0 to 255 would make the JDK look the text up as a host name. */
+    private static boolean hasIpv4Parts(String text) {
+        String[] parts = text.split("\\.", -1);
+        if (parts.length != IPV4_PARTS) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > MAX_PART_LENGTH || Integer.parseInt(part) > MAX_PART_VALUE) {
+                return false;
+            }
+        }
+        return true;
     }
 }

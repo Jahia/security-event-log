@@ -48,3 +48,6 @@ curl -s --max-time 30 -b "$work/admin-cookies" -o "$work/console.html" "$url/mod
 sed -n 's/.*name="toolAccessToken" value="\([^"]*\)".*/\1/p' "$work/console.html" | head -n 1 | tr -d '\n' > "$work/form-token"
 call "Groovy console, with the right" -b "$work/admin-cookies" -d runScript=true -d script=1 \
     --data-urlencode "toolAccessToken@$work/form-token" "$url/modules/tools/groovyConsole.jsp"
+# 8. The same script run with GET: the console accepts it, so the log must record it too.
+call "Groovy console, run with GET" -b "$work/admin-cookies" -G -d runScript=true -d script=1 \
+    --data-urlencode "toolAccessToken@$work/form-token" "$url/modules/tools/groovyConsole.jsp"

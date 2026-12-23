@@ -8,12 +8,15 @@ lab=${1:?usage: run.sh LAB_NAME BASE_URL}
 url=${2:?usage: run.sh LAB_NAME BASE_URL}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+log=/var/log/jahia/security-events.log
 sh "$here/prepare.sh"
 # A first cleanup removes what an earlier run that failed left.
 jahia-provisioning apply "$root/.lab/scenario-cleanup.yaml" --lab "$lab"
+# The check reads only the lines that this run adds to the log.
+before=$(cortex-lab exec --name "$lab" --service jahia -- sh -c "cat $log 2>/dev/null | wc -l" | tr -dc '0-9')
 jahia-provisioning apply "$root/.lab/scenario-admin.yaml" --lab "$lab"
 sh "$here/scenario-http.sh" "$url"
 jahia-provisioning apply "$root/.lab/scenario-cleanup.yaml" --lab "$lab"
 sleep 2
-cortex-lab exec --name "$lab" --service jahia -- cat /var/log/jahia/security-events.log \
+cortex-lab exec --name "$lab" --service jahia -- tail -n "+$((before + 1))" "$log" \
     | python3 "$here/verify.py" "$root/.lab"

@@ -5,6 +5,7 @@ import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.config.Settings;
+import org.jahia.community.securityeventlog.json.EventJson;
 import org.jahia.community.securityeventlog.json.FieldCleaner;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -17,6 +18,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Records the events that other modules post on the topic
@@ -33,6 +35,12 @@ public class ExternalEventHandler implements EventHandler {
 
     static final int MAX_DETAIL_FIELDS = 20;
     static final String DETAIL_IGNORED = "ignoredProperties";
+    static final String DETAIL_RECEIVED_AT = "receivedAt";
+    /** The prefix of the events of the log itself. */
+    static final String OWN_TYPE_PREFIX = "AUDIT_";
+
+    private static final String PROP_SESSION_REF = "sessionRef";
+    private static final Pattern SHA_256_HEX = Pattern.compile("[0-9a-f]{64}");
 
     private static final Set<String> RESERVED = Set.of("actor", "effectiveUser", "target", "site", "path", "sourceIp",
             "outcome", "reason", "sessionRef", "timestamp", "category");
@@ -54,9 +62,17 @@ public class ExternalEventHandler implements EventHandler {
             return;
         }
         String eventType = topic.substring(EventNames.EXTERNAL_TOPIC_PREFIX.length());
-        if (!Settings.isEventType(eventType)) {
+        if (!Settings.isEventType(eventType) || eventType.startsWith(OWN_TYPE_PREFIX)) {
+            // Another bundle must not write the events that tell the state of the log itself.
             return;
         }
+        List<String> ignored = new ArrayList<>();
+        SecurityEvent.Builder builder = reservedFields(event, eventType, ignored);
+        addDetail(event, builder, ignored);
+        eventLog.record(builder.build());
+    }
+
+    private static SecurityEvent.Builder reservedFields(Event event, String eventType, List<String> ignored) {
         String category = text(event, "category");
         SecurityEvent.Builder builder = SecurityEvent.builder(eventType,
                         category == null ? EventNames.CATEGORY_EXTERNAL : category, EventNames.SOURCE_EVENT_ADMIN)
@@ -64,21 +80,43 @@ public class ExternalEventHandler implements EventHandler {
                 .effectiveUser(text(event, "effectiveUser"))
                 .target(text(event, "target"))
                 .site(text(event, "site"))
-                .path(text(event, "path"))
+                .path(withoutQuery(text(event, "path")))
                 .sourceIp(text(event, "sourceIp"))
-                .reason(text(event, "reason"))
-                .sessionRef(text(event, "sessionRef"))
-                .timestamp(timestampOf(text(event, "timestamp")));
+                .reason(text(event, "reason"));
+        String sessionRef = text(event, PROP_SESSION_REF);
+        if (sessionRef != null && SHA_256_HEX.matcher(sessionRef).matches()) {
+            builder.sessionRef(sessionRef);
+        } else if (sessionRef != null) {
+            // A value that is not a hash can be the session identifier itself.
+            ignored.add(PROP_SESSION_REF);
+        }
+        Instant timestamp = timestampOf(text(event, "timestamp"));
+        if (timestamp != null) {
+            // The producer chose the time of the event: the line also gives the time of its arrival.
+            builder.timestamp(timestamp).detail(DETAIL_RECEIVED_AT, EventJson.formatTimestamp(Instant.now()));
+        }
         Outcome outcome = Outcome.parse(text(event, "outcome"));
         if (outcome != null) {
             builder.outcome(outcome);
         }
-        addDetail(event, builder);
-        eventLog.record(builder.build());
+        return builder;
     }
 
-    private static void addDetail(Event event, SecurityEvent.Builder builder) {
-        List<String> ignored = new ArrayList<>();
+    /** @return the path without what follows the first '?', ';' or '#': a query can hold a secret */
+    static String withoutQuery(String path) {
+        if (path == null) {
+            return null;
+        }
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c == '?' || c == ';' || c == '#') {
+                return path.substring(0, i);
+            }
+        }
+        return path;
+    }
+
+    private static void addDetail(Event event, SecurityEvent.Builder builder, List<String> ignored) {
         int count = 0;
         for (String name : event.getPropertyNames()) {
             if (RESERVED.contains(name) || isFrameworkProperty(name)) {

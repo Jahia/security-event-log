@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 /**
@@ -22,6 +23,8 @@ public final class Settings {
     static final String KEY_FILE_NAME = "fileName";
     static final String KEY_MAX_FILE_SIZE_MB = "maxFileSizeMb";
     static final String KEY_RETENTION_DAYS = "retentionDays";
+    static final String KEY_MAX_TOTAL_SIZE_MB = "maxTotalSizeMb";
+    static final String KEY_FILE_PERMISSIONS = "filePermissions";
     static final String KEY_QUEUE_SIZE = "queueSize";
     static final String KEY_CLIENT_IP_HEADER = "clientIpHeader";
     static final String KEY_TRUSTED_PROXIES = "trustedProxies";
@@ -30,15 +33,20 @@ public final class Settings {
 
     static final String DEFAULT_FILE_NAME = "security-events.log";
     static final int DEFAULT_MAX_FILE_SIZE_MB = 50;
+    static final int DEFAULT_MAX_TOTAL_SIZE_MB = 2048;
+    static final String DEFAULT_FILE_PERMISSIONS = "rw-------";
     static final int DEFAULT_QUEUE_SIZE = 10_000;
     static final String DEFAULT_WATCHED_REQUESTS = "PROVISIONING_API_CALL:POST:/modules/api/provisioning,"
-            + "GROOVY_CONSOLE_EXECUTION:POST:/modules/tools/groovyConsole.jsp";
+            + "GROOVY_CONSOLE_EXECUTION:*:/modules/tools/groovyConsole.jsp?runScript=true";
 
     private static final String LIST_SEPARATOR = ",";
     private static final long BYTES_PER_MB = 1024L * 1024L;
     private static final int MAX_QUEUE_SIZE = 1_000_000;
     private static final int MAX_FILE_SIZE_MB = 10_240;
     private static final int MAX_RETENTION_DAYS = 36_500;
+    private static final int MAX_TOTAL_SIZE_MB = 1_048_576;
+    /** The user of Jahia reads and writes; the group and the others can only get the right to read. */
+    private static final Pattern FILE_PERMISSIONS = Pattern.compile("rw-[r-]--[r-]--");
     private static final Pattern EVENT_TYPE = Pattern.compile("[A-Z][A-Z0-9_]{2,63}");
     private static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}");
     private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9-]{1,64}");
@@ -48,6 +56,8 @@ public final class Settings {
     private final String fileName;
     private final long maxFileSizeBytes;
     private final int retentionDays;
+    private final long maxTotalSizeBytes;
+    private final String filePermissions;
     private final int queueSize;
     private final String clientIpHeader;
     private final List<CidrRange> trustedProxies;
@@ -61,6 +71,8 @@ public final class Settings {
         this.fileName = reader.matching(KEY_FILE_NAME, FILE_NAME, DEFAULT_FILE_NAME);
         this.maxFileSizeBytes = reader.number(KEY_MAX_FILE_SIZE_MB, DEFAULT_MAX_FILE_SIZE_MB, 1, MAX_FILE_SIZE_MB) * BYTES_PER_MB;
         this.retentionDays = reader.number(KEY_RETENTION_DAYS, 0, 0, MAX_RETENTION_DAYS);
+        this.maxTotalSizeBytes = reader.number(KEY_MAX_TOTAL_SIZE_MB, DEFAULT_MAX_TOTAL_SIZE_MB, 0, MAX_TOTAL_SIZE_MB) * BYTES_PER_MB;
+        this.filePermissions = reader.matching(KEY_FILE_PERMISSIONS, FILE_PERMISSIONS, DEFAULT_FILE_PERMISSIONS);
         this.queueSize = reader.number(KEY_QUEUE_SIZE, DEFAULT_QUEUE_SIZE, 1, MAX_QUEUE_SIZE);
         this.clientIpHeader = reader.matching(KEY_CLIENT_IP_HEADER, HEADER_NAME, "");
         this.trustedProxies = Collections.unmodifiableList(reader.ranges(KEY_TRUSTED_PROXIES));
@@ -104,6 +116,16 @@ public final class Settings {
         return retentionDays;
     }
 
+    /** @return the largest total size of the rotated files; 0 sets no limit */
+    public long getMaxTotalSizeBytes() {
+        return maxTotalSizeBytes;
+    }
+
+    /** @return the POSIX permissions of each log file, such as rw-r----- */
+    public String getFilePermissions() {
+        return filePermissions;
+    }
+
     public int getQueueSize() {
         return queueSize;
     }
@@ -134,11 +156,25 @@ public final class Settings {
     /**
      * @param method the method of a request
      * @param path   the path of the request inside the web application
-     * @return the first rule that records this request, or null
+     * @return the first rule for this method and this path, whatever its condition on a parameter, or null
      */
     public WatchedRequest findWatched(String method, String path) {
+        return findWatched(method, path, name -> null, false);
+    }
+
+    /**
+     * @param method     the method of a request
+     * @param path       the path of the request inside the web application
+     * @param parameters gives the first value of a parameter of the request, or null
+     * @return the first rule that records this request, with its condition on a parameter, or null
+     */
+    public WatchedRequest findWatched(String method, String path, UnaryOperator<String> parameters) {
+        return findWatched(method, path, parameters, true);
+    }
+
+    private WatchedRequest findWatched(String method, String path, UnaryOperator<String> parameters, boolean checkParameter) {
         for (WatchedRequest watched : watchedRequests) {
-            if (watched.matches(method, path)) {
+            if (watched.matches(method, path) && (!checkParameter || watched.matchesParameter(parameters))) {
                 return watched;
             }
         }

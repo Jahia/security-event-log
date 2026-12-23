@@ -99,9 +99,110 @@ public class RollingFileSinkTest {
         RollingFileSink sink = sink(4, 0);
 
         sink.write("a-long-line");
+        sink.write("b");
+        sink.close();
+
+        assertEquals(List.of("security-events-2026-12-23.1.log", "security-events.log"), fileNames());
+        assertEquals(List.of("b"), Files.readAllLines(sink.activeFile()));
+    }
+
+    private Path auditFolder() {
+        return folder.getRoot().toPath().resolve("audit");
+    }
+
+    private RollingFileSink sink(FilePolicy policy) {
+        return new RollingFileSink(auditFolder(), "security-events.log", policy, clock);
+    }
+
+    @Test
+    public void deletesTheOldestRotatedFilesWhenTheirTotalSizeIsOverTheLimit() throws IOException {
+        // Each line fills a file of 10 bytes, and the rotated files may take 25 bytes together.
+        RollingFileSink sink = sink(new FilePolicy(10, 0, 25, FilePolicy.OWNER_ONLY));
+
+        for (String line : List.of("line-0001", "line-0002", "line-0003", "line-0004", "line-0005")) {
+            sink.write(line);
+        }
+        sink.close();
+
+        assertEquals(List.of("security-events-2026-12-23.3.log", "security-events-2026-12-23.4.log", "security-events.log"),
+                fileNames());
+        assertEquals(List.of("line-0005"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void neverDeletesAFileThatItDidNotRotate() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path export = Files.writeString(auditFolder().resolve("security-events-2020-01-01-export.log"), "kept\n");
+        Path other = Files.writeString(auditFolder().resolve("security-events-2020-01-01.1.log.gz"), "kept\n");
+        RollingFileSink sink = sink(new FilePolicy(10, 1, 1, FilePolicy.OWNER_ONLY));
+
+        sink.write("line-0001");
+        sink.write("line-0002");
+        sink.write("line-0003");
+        sink.close();
+
+        assertTrue(Files.exists(export));
+        assertTrue(Files.exists(other));
+    }
+
+    @Test
+    public void startsANewLineAfterALineThatACrashLeftUnfinished() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path file = Files.writeString(auditFolder().resolve("security-events.log"), "{\"complete\":1}\n{\"half");
+        Files.setLastModifiedTime(file, FileTime.from(clock.instant()));
+        RollingFileSink sink = sink(1024, 0);
+
+        sink.write("{\"next\":2}");
+        sink.close();
+
+        assertEquals(List.of("{\"complete\":1}", "{\"half", "{\"next\":2}"), Files.readAllLines(file));
+    }
+
+    @Test
+    public void keepsTheFirstLineOfAnEmptyFileOfAnEarlierDayInTheActiveFile() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path file = Files.createFile(auditFolder().resolve("security-events.log"));
+        Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2026-12-01T10:00:00Z")));
+        RollingFileSink sink = sink(1024, 0);
+
+        sink.write("one");
+        sink.write("two");
         sink.close();
 
         assertEquals(List.of("security-events.log"), fileNames());
+        assertEquals(List.of("one", "two"), Files.readAllLines(file));
+    }
+
+    @Test
+    public void givesTheConfiguredPermissionsToANewFileAndToAnExistingOne() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path existing = Files.createFile(auditFolder().resolve("security-events.log"));
+        Files.setPosixFilePermissions(existing, PosixFilePermissions.fromString("rw-rw-rw-"));
+        RollingFileSink sink = sink(new FilePolicy(1024, 0, 0, "rw-r-----"));
+
+        sink.write("one");
+        sink.close();
+
+        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(existing)));
+    }
+
+    @Test
+    public void refusesToWriteThroughASymbolicLink() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path elsewhere = Files.createFile(folder.getRoot().toPath().resolve("elsewhere.txt"));
+        Files.createSymbolicLink(auditFolder().resolve("security-events.log"), elsewhere);
+        RollingFileSink sink = sink(1024, 0);
+
+        try {
+            sink.write("one");
+            org.junit.Assert.fail("The sink must refuse a symbolic link");
+        } catch (IOException expected) {
+            // expected
+        } finally {
+            sink.close();
+        }
+
+        assertEquals(0, Files.size(elsewhere));
     }
 
     @Test

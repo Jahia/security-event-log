@@ -12,6 +12,8 @@ import org.jahia.community.securityeventlog.context.RequestContext;
 import org.jahia.community.securityeventlog.context.SessionRef;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.FilterChain;
 import javax.servlet.FilterConfig;
@@ -32,6 +34,8 @@ import java.util.Set;
  */
 @Component(service = AbstractServletFilter.class, immediate = true)
 public class RequestFilter extends AbstractServletFilter {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(RequestFilter.class);
 
     /**
      * Before the filter of the core that protects the tools (-3): that filter answers a request that it
@@ -80,7 +84,8 @@ public class RequestFilter extends AbstractServletFilter {
         HttpServletRequest request = (HttpServletRequest) servletRequest;
         Settings settings = eventLog.settings();
         String path = pathOf(request);
-        WatchedRequest watched = settings.findWatched(request.getMethod(), path);
+        // The parameters are read after the chain, so that Jahia reads the body of the request first.
+        boolean mayBeWatched = settings.findWatched(request.getMethod(), path) != null;
         RequestContext previous = RequestContext.open(request, ClientIpResolver.resolve(request, settings), null);
         boolean completed = false;
         try {
@@ -88,12 +93,24 @@ public class RequestFilter extends AbstractServletFilter {
             completed = true;
         } finally {
             try {
-                if (watched != null) {
-                    recordWatched(watched, request, path, completed ? statusOf(servletResponse) : -1);
+                if (mayBeWatched) {
+                    recordSafely(settings, request, path, completed ? statusOf(servletResponse) : -1);
                 }
             } finally {
                 RequestContext.restore(previous);
             }
+        }
+    }
+
+    private void recordSafely(Settings settings, HttpServletRequest request, String path, int status) {
+        try {
+            WatchedRequest watched = settings.findWatched(request.getMethod(), path, request::getParameter);
+            if (watched != null) {
+                recordWatched(watched, request, path, status);
+            }
+        } catch (RuntimeException e) {
+            // A failure of the log must never fail the request, or replace the exception of the request.
+            LOGGER.warn("Cannot record the request {} in the security event log", path, e);
         }
     }
 

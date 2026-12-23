@@ -29,14 +29,13 @@ public final class SudoIdentity {
      * @return the identity of the elevation, or null when the request is not elevated
      */
     public static SudoIdentity of(HttpServletRequest request) {
-        if (request != null) {
-            Object real = request.getAttribute(ATTR_REAL_USER);
-            Object target = request.getAttribute(ATTR_TARGET_USER);
-            if (real instanceof String && target instanceof String) {
-                return new SudoIdentity((String) real, (String) target);
-            }
+        if (request == null) {
+            return fromLoggingKey(MDC.get(MDC_KEY));
         }
-        return fromLoggingKey(MDC.get(MDC_KEY));
+        // In a request the attributes are the only source: a pooled thread can keep an old logging key.
+        Object real = request.getAttribute(ATTR_REAL_USER);
+        Object target = request.getAttribute(ATTR_TARGET_USER);
+        return real instanceof String && target instanceof String ? new SudoIdentity((String) real, (String) target) : null;
     }
 
     static SudoIdentity fromLoggingKey(String value) {

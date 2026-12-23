@@ -113,4 +113,61 @@ public class SettingsTest {
         assertFalse(Settings.isEventType("A/B_C"));
         assertFalse(Settings.isEventType(null));
     }
+
+    @Test
+    public void limitsTheTotalSizeAndProtectsTheFilesByDefault() {
+        Settings settings = Settings.parse(null);
+
+        assertEquals(2048L * 1024 * 1024, settings.getMaxTotalSizeBytes());
+        assertEquals("rw-------", settings.getFilePermissions());
+    }
+
+    @Test
+    public void readsTheTotalSizeAndThePermissionsOfTheFiles() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("maxTotalSizeMb", "0");
+        properties.put("filePermissions", "rw-r-----");
+
+        Settings settings = Settings.parse(properties);
+
+        assertEquals(0, settings.getMaxTotalSizeBytes());
+        assertEquals("rw-r-----", settings.getFilePermissions());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void refusesPermissionsThatLetAnotherUserWrite() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("filePermissions", "rw-rw-rw-");
+
+        Settings settings = Settings.parse(properties);
+
+        assertEquals("rw-------", settings.getFilePermissions());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void recordsOnlyTheRequestsWithTheParameterOfARule() {
+        WatchedRequest rule = WatchedRequest.parse("RUN_SCRIPT:*:/tools/console.jsp?runScript=true");
+
+        assertTrue(rule.matches("GET", "/tools/console.jsp"));
+        assertTrue(rule.matchesParameter(name -> "runScript".equals(name) ? "true" : null));
+        assertFalse(rule.matchesParameter(name -> "false"));
+        assertFalse(rule.matchesParameter(name -> null));
+        assertEquals("RUN_SCRIPT:*:/tools/console.jsp?runScript=true", rule.toString());
+        assertTrue(WatchedRequest.parse("A_TYPE:POST:/x").matchesParameter(name -> null));
+        assertNull(WatchedRequest.parse("A_TYPE:POST:/x?runScript"));
+        assertNull(WatchedRequest.parse("A_TYPE:POST:/x?a=b&c=d"));
+    }
+
+    @Test
+    public void watchesAScriptRunOfTheGroovyConsoleWithEveryMethodByDefault() {
+        Settings settings = Settings.parse(null);
+        String console = "/modules/tools/groovyConsole.jsp";
+
+        assertNotNull(settings.findWatched("GET", console, name -> "true"));
+        assertNotNull(settings.findWatched("POST", console, name -> "true"));
+        assertNull(settings.findWatched("GET", console, name -> null));
+        assertNotNull(settings.findWatched("GET", console));
+    }
 }

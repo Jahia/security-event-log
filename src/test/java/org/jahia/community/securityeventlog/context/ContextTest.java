@@ -10,6 +10,8 @@ import org.slf4j.MDC;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -42,7 +44,9 @@ public class ContextTest {
     private static HttpServletRequest request(String remote, String forwarded) {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getRemoteAddr()).thenReturn(remote);
-        when(request.getHeader("X-Forwarded-For")).thenReturn(forwarded);
+        // One header line for each part that "|" separates.
+        when(request.getHeaders("X-Forwarded-For")).thenAnswer(invocation -> forwarded == null
+                ? Collections.emptyEnumeration() : Collections.enumeration(Arrays.asList(forwarded.split("\\|"))));
         return request;
     }
 
@@ -134,6 +138,34 @@ public class ContextTest {
         String ip = ClientIpResolver.resolve(request("10.0.0.2", "10.0.0.7, 10.0.0.1"), proxySettings("X-Forwarded-For", "10.0.0.0/8"));
 
         assertEquals("10.0.0.7", ip);
+    }
+
+    @Test
+    public void readsEveryLineOfTheHeaderSoThatTheLineOfTheClientCannotHideTheLineOfTheProxy() {
+        // The client sent the first line, and the proxy added the second one.
+        HttpServletRequest request = request("10.0.0.2", "198.51.100.66|203.0.113.9");
+
+        assertEquals("203.0.113.9", ClientIpResolver.resolve(request, proxySettings("X-Forwarded-For", "10.0.0.0/8")));
+    }
+
+    @Test
+    public void neverLooksUpATextThatIsNotAnAddress() {
+        assertNull(IpLiterals.parse("999.1.1.1"));
+        assertNull(IpLiterals.parse("1.2.3.256"));
+        assertNull(IpLiterals.parse("1..2.3"));
+        assertNull(IpLiterals.parse("1.2.3.4444"));
+        assertNull(IpLiterals.parse("1.2.3."));
+        assertEquals("1.2.3.255", IpLiterals.parse("1.2.3.255").getHostAddress());
+    }
+
+    @Test
+    public void ignoresTheLoggingKeyInsideARequest() {
+        MDC.put(SudoIdentity.MDC_KEY, "alice as root");
+        try {
+            assertNull(SudoIdentity.of(mock(HttpServletRequest.class)));
+        } finally {
+            MDC.remove(SudoIdentity.MDC_KEY);
+        }
     }
 
     @Test

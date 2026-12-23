@@ -4,6 +4,8 @@ import org.jahia.community.securityeventlog.config.Settings;
 
 import javax.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
@@ -30,7 +32,19 @@ public final class ClientIpResolver {
         if (headerName.isEmpty() || !isTrusted(remote, settings.getTrustedProxies())) {
             return remote;
         }
-        return fromHeader(remote, request.getHeader(headerName), settings.getTrustedProxies());
+        return fromHeader(remote, headerOf(request, headerName), settings.getTrustedProxies());
+    }
+
+    /**
+     * A proxy can add a header line of its own and leave the line of the client before it, so the
+     * value is every line of the header, in the order of the request.
+     */
+    private static String headerOf(HttpServletRequest request, String headerName) {
+        Enumeration<String> lines = request.getHeaders(headerName);
+        if (lines == null || !lines.hasMoreElements()) {
+            return null;
+        }
+        return String.join(SEPARATOR, Collections.list(lines));
     }
 
     /**

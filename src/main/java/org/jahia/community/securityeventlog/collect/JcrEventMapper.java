@@ -147,7 +147,11 @@ final class JcrEventMapper {
     /** The three events of a node with nothing special: created, deleted, updated. */
     private static void addSimple(List<MappedChange> mapped, String path, NodeChanges changes, String prefix,
             String category, String target) {
-        if (changes.removed) {
+        if (changes.replaced()) {
+            // The node was removed and added again in one save: it exists, with other content.
+            mapped.add(mappedChange(prefix + "_UPDATED", category, changes.kind, path, true).target(target)
+                    .properties(changes.properties));
+        } else if (changes.removed) {
             mapped.add(mappedChange(prefix + "_DELETED", category, changes.kind, path, false).target(target));
         } else if (changes.added) {
             mapped.add(mappedChange(prefix + "_CREATED", category, changes.kind, path, true).target(target));
@@ -159,7 +163,8 @@ final class JcrEventMapper {
 
     private static void addMemberEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
         int members = path.indexOf(MEMBERS_SEGMENT);
-        if (members < 0 || !(changes.added || changes.removed)) {
+        if (members < 0 || changes.added == changes.removed) {
+            // No change of the node, or a member that left and joined again in one save.
             return;
         }
         String groupPath = path.substring(0, members);
@@ -172,17 +177,12 @@ final class JcrEventMapper {
     }
 
     private static void addAceEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
-        String eventType;
-        if (changes.removed) {
-            eventType = "ACL_ENTRY_REMOVED";
-        } else if (changes.added) {
-            eventType = "ACL_ENTRY_ADDED";
-        } else if (changes.properties.isEmpty()) {
+        String eventType = aceEventType(changes);
+        if (eventType == null) {
             return;
-        } else {
-            eventType = "ACL_ENTRY_CHANGED";
         }
-        MappedChange draft = mappedChange(eventType, EventNames.CATEGORY_ACCESS, Kind.ACE, path, !changes.removed);
+        boolean exists = !changes.removed || changes.replaced();
+        MappedChange draft = mappedChange(eventType, EventNames.CATEGORY_ACCESS, Kind.ACE, path, exists);
         String entry = nameOf(path);
         draft.getEvent().path(contentPathOf(path)).detail("entry", entry);
         Matcher matcher = ACE_NAME.matcher(entry);
@@ -194,12 +194,27 @@ final class JcrEventMapper {
         mapped.add(draft);
     }
 
-    private static void addAclEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
+    private static String aceEventType(NodeChanges changes) {
+        if (changes.replaced()) {
+            // The entry was removed and added again in one save: it exists, possibly with other roles.
+            return "ACL_ENTRY_CHANGED";
+        }
         if (changes.removed) {
+            return "ACL_ENTRY_REMOVED";
+        }
+        if (changes.added) {
+            return "ACL_ENTRY_ADDED";
+        }
+        return changes.properties.isEmpty() ? null : "ACL_ENTRY_CHANGED";
+    }
+
+    private static void addAclEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
+        if (changes.removed && !changes.added) {
             MappedChange draft = mappedChange("ACL_REMOVED", EventNames.CATEGORY_ACCESS, Kind.ACL, path, false);
             draft.getEvent().path(contentPathOf(path));
             mapped.add(draft);
-        } else if (!changes.added && changes.properties.contains(PROP_INHERIT)) {
+        } else if (changes.properties.contains(PROP_INHERIT)) {
+            // Jahia writes the property only to change the inheritance, also on a list that it just created.
             MappedChange draft = mappedChange("ACL_INHERITANCE_CHANGED", EventNames.CATEGORY_ACCESS, Kind.ACL, path, true);
             draft.getEvent().path(contentPathOf(path));
             mapped.add(draft);
@@ -260,6 +275,11 @@ final class JcrEventMapper {
 
         NodeChanges(Kind kind) {
             this.kind = kind;
+        }
+
+        /** @return true when one save removed the node and added it again */
+        boolean replaced() {
+            return added && removed;
         }
 
         void add(ObservedChange change, String property) {

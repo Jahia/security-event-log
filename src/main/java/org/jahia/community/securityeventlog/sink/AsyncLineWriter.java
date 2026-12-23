@@ -96,6 +96,10 @@ public final class AsyncLineWriter {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            long unreported = lost.get();
+            if (unreported > 0) {
+                LOGGER.error("The security event log stops with {} lost event(s) that its file does not report", unreported);
+            }
             sink.close();
         }
     }

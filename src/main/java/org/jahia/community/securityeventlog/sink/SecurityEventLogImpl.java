@@ -21,6 +21,8 @@ import java.time.Clock;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
 
 /**
@@ -41,6 +43,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     private static final String LOG_DIR_PROPERTY = "jahia.log.dir";
 
     private final AtomicReference<State> state = new AtomicReference<>(State.stopped(Settings.parse(null)));
+    /** Many threads record at the same time; a start, a stop or a change of settings runs alone. */
+    private final ReadWriteLock lifecycle = new ReentrantReadWriteLock();
     private final Clock clock;
     private final Function<Settings, LineSink> sinkFactory;
 
@@ -57,28 +61,61 @@ public class SecurityEventLogImpl implements SecurityEventLog {
 
     @Activate
     public void activate(Map<String, ?> properties) {
-        start(Settings.parse(properties), EVENT_STARTED);
+        lifecycle.writeLock().lock();
+        try {
+            start(Settings.parse(properties), EVENT_STARTED);
+        } finally {
+            lifecycle.writeLock().unlock();
+        }
     }
 
     @Modified
     public void modified(Map<String, ?> properties) {
-        stop(null);
-        start(Settings.parse(properties), EVENT_SETTINGS_CHANGED);
+        Settings next = Settings.parse(properties);
+        lifecycle.writeLock().lock();
+        try {
+            // The file that the log leaves must say why it has no later line.
+            stop(leavesTheFile(state.get().settings, next) ? EVENT_SETTINGS_CHANGED : null);
+            start(next, EVENT_SETTINGS_CHANGED);
+        } finally {
+            lifecycle.writeLock().unlock();
+        }
     }
 
     @Deactivate
     public void deactivate() {
-        stop(EVENT_STOPPED);
+        lifecycle.writeLock().lock();
+        try {
+            stop(EVENT_STOPPED);
+        } finally {
+            lifecycle.writeLock().unlock();
+        }
     }
 
+    /**
+     * A change of settings stops one writer and starts another. A caller of this method waits for the
+     * end of that change, so no event goes to a writer that stopped, and none is dropped without a count.
+     */
     @Override
     public void record(SecurityEvent event) {
-        State current = state.get();
-        if (event == null || current.writer == null) {
+        if (event == null) {
             return;
         }
-        SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
-        current.writer.offer(EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName()));
+        lifecycle.readLock().lock();
+        try {
+            State current = state.get();
+            if (current.writer != null) {
+                SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
+                current.writer.offer(EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName()));
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    private static boolean leavesTheFile(Settings current, Settings next) {
+        return !next.isEnabled() || !current.getDirectory().equals(next.getDirectory())
+                || !current.getFileName().equals(next.getFileName());
     }
 
     @Override
@@ -127,8 +164,9 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         }
         Path path = Paths.get(directory).toAbsolutePath().normalize();
         LOGGER.info("The security event log writes to {}", path.resolve(settings.getFileName()));
-        return new RollingFileSink(path, settings.getFileName(), settings.getMaxFileSizeBytes(),
-                settings.getRetentionDays(), clock);
+        FilePolicy policy = new FilePolicy(settings.getMaxFileSizeBytes(), settings.getRetentionDays(),
+                settings.getMaxTotalSizeBytes(), settings.getFilePermissions());
+        return new RollingFileSink(path, settings.getFileName(), policy, clock);
     }
 
     private String lossLine(long count) {

@@ -5,6 +5,7 @@ import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.context.ClientIpResolver;
+import org.jahia.community.securityeventlog.json.FieldCleaner;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.params.valves.BaseAuthValve;
 import org.jahia.params.valves.LoginEngineAuthValveImpl;
@@ -15,6 +16,8 @@ import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.Locale;
@@ -32,6 +35,9 @@ public final class LoginFailureValve extends BaseAuthValve {
     static final String VALVE_ID = "securityEventLogLoginFailureValve";
     static final String REASON_CREDENTIALS_REJECTED = "credentials_rejected";
     private static final String ATTR_RECORDED = LoginFailureValve.class.getName() + ".recorded";
+    /** A longer name is cut: any client can send a failed login, and each one becomes a line. */
+    private static final int MAX_NAME_LENGTH = 100;
+    private static final Logger LOGGER = LoggerFactory.getLogger(LoginFailureValve.class);
 
     private static final String AUTHORIZATION = "Authorization";
     private static final String METHOD_FORM = "form";
@@ -91,6 +97,7 @@ public final class LoginFailureValve extends BaseAuthValve {
             }
         } catch (RuntimeException e) {
             // The log must never break an authentication.
+            LOGGER.warn("Cannot record a failed login in the security event log", e);
         }
     }
 
@@ -103,7 +110,7 @@ public final class LoginFailureValve extends BaseAuthValve {
                 .detail("method", method);
         if (eventLog.settings().isLogFailedLoginName()) {
             // The name is what the client sent: nothing proves that the account exists.
-            event.target(claimedUser);
+            event.target(FieldCleaner.limit(claimedUser, MAX_NAME_LENGTH));
         }
         eventLog.record(event.build());
         request.setAttribute(ATTR_RECORDED, Boolean.TRUE);

@@ -174,8 +174,33 @@ public class JcrEventMapperTest {
         assertEquals("ACL_INHERITANCE_CHANGED", inherit.getEventType());
         assertEquals("/sites/acme/home", inherit.getPath());
         assertEquals("ACL_REMOVED", removedAcl.getEventType());
-        assertTrue(map(added(acl, "jnt:acl"), property(acl + "/j:inherit", "jnt:acl")).isEmpty());
+        assertTrue(map(added(acl, "jnt:acl")).isEmpty());
         assertTrue(map(property(acl + "/other", "jnt:acl")).isEmpty());
+    }
+
+    @Test
+    public void reportsAnInheritanceThatChangesOnAListThatTheSameSaveCreates() {
+        String acl = "/sites/acme/home/j:acl";
+
+        SecurityEvent event = single(added(acl, "jnt:acl"), property(acl + "/j:inherit", "jnt:acl"));
+
+        assertEquals("ACL_INHERITANCE_CHANGED", event.getEventType());
+        assertEquals("/sites/acme/home", event.getPath());
+    }
+
+    @Test
+    public void reportsANodeThatOneSaveRemovesAndAddsAgainAsAChange() {
+        String ace = "/sites/acme/home/j:acl/GRANT_u_bob";
+        String member = "/groups/editors/j:members/users/ab/cd/bob";
+
+        List<MappedChange> entry = JcrEventMapper.map(Arrays.asList(removed(ace, "jnt:ace"), added(ace, "jnt:ace")));
+        SecurityEvent group = single(removed("/groups/editors", "jnt:group"), added("/groups/editors", "jnt:group"));
+
+        assertEquals(1, entry.size());
+        assertEquals("ACL_ENTRY_CHANGED", entry.get(0).getEvent().build().getEventType());
+        assertTrue(entry.get(0).isNodeExists());
+        assertEquals("GROUP_UPDATED", group.getEventType());
+        assertTrue(map(removed(member, "jnt:member"), added(member, "jnt:member")).isEmpty());
     }
 
     @Test

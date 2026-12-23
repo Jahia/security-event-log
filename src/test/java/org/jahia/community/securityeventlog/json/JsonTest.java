@@ -80,6 +80,23 @@ public class JsonTest {
     }
 
     @Test
+    public void findsASecretNameWhereverTheWordIs() {
+        for (String key : new String[] {"tokenValue", "accessTokenValue", "tokens", "pwd", "userPwd", "passphrase", "jwt",
+            "bearerValue", "accessKey", "pass", "sid", "session", "auth", "key"}) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+        for (String key : new String[] {"token_name", "passed", "author", "keyboard", "sessionCount", "side"}) {
+            assertFalse(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void cutsAValueAtTheLengthThatTheCallerGives() {
+        assertEquals("abc(+3)", FieldCleaner.limit("abcdef", 3));
+        assertEquals("abc", FieldCleaner.limit("abc", 3));
+    }
+
+    @Test
     public void acceptsOnlySimpleNamesForADetailField() {
         assertTrue(FieldCleaner.isValidKey("member.name-1_a"));
         assertFalse(FieldCleaner.isValidKey("a b"));

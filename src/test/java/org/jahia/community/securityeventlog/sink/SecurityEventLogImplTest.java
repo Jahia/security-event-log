@@ -130,6 +130,60 @@ public class SecurityEventLogImplTest {
     }
 
     @Test
+    public void tellsTheFileThatItLeavesWhenTheLogIsDisabled() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        Map<String, Object> disabled = new HashMap<>();
+        disabled.put("enabled", "false");
+
+        log.modified(disabled);
+        log.record(event("USER_CREATED"));
+
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
+        assertTrue(lines.get(1), lines.get(1).contains("AUDIT_LOG_SETTINGS_CHANGED"));
+    }
+
+    @Test
+    public void tellsTheOldFileAndTheNewFileWhenTheFileChanges() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        Map<String, Object> moved = new HashMap<>();
+        moved.put("fileName", "other.log");
+
+        log.modified(moved);
+        log.deactivate();
+
+        assertEquals(4, lines.size());
+        assertTrue(lines.get(1), lines.get(1).contains("AUDIT_LOG_SETTINGS_CHANGED"));
+        assertTrue(lines.get(2), lines.get(2).contains("AUDIT_LOG_SETTINGS_CHANGED"));
+        assertTrue(lines.get(3), lines.get(3).contains("AUDIT_LOG_STOPPED"));
+    }
+
+    @Test
+    public void losesNoEventThatAnotherThreadRecordsWhileTheSettingsChange() throws InterruptedException {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        int events = 500;
+        Thread recorder = new Thread(() -> {
+            for (int i = 0; i < events; i++) {
+                log.record(event("USER_CREATED"));
+            }
+        });
+
+        recorder.start();
+        for (int i = 0; i < 5; i++) {
+            Map<String, Object> changed = new HashMap<>();
+            changed.put("queueSize", Integer.toString(1000 + i));
+            log.modified(changed);
+        }
+        recorder.join(10_000);
+        log.deactivate();
+
+        assertEquals(events, lines.stream().filter(line -> line.contains("USER_CREATED")).count());
+    }
+
+    @Test
     public void staysStoppedWhenNoSinkCanBeOpened() {
         SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> null);
 
@@ -161,11 +215,16 @@ public class SecurityEventLogImplTest {
         try {
             SecurityEventLogImpl log = new SecurityEventLogImpl();
 
+            Path workingFolderFile = Path.of("security-events.log");
+            boolean existedBefore = Files.exists(workingFolderFile);
+
             log.activate(new HashMap<>());
             log.record(event("USER_CREATED"));
             log.deactivate();
 
             assertTrue(log.settings().isEnabled());
+            // No folder: the log must not fall back on the working folder of the server.
+            assertEquals(existedBefore, Files.exists(workingFolderFile));
         } finally {
             if (saved != null) {
                 System.setProperty("jahia.log.dir", saved);

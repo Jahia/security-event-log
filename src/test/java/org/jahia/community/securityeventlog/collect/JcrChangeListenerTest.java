@@ -183,6 +183,22 @@ public class JcrChangeListenerTest {
     }
 
     @Test
+    public void stillRecordsTheOtherChangesOfASaveWhenOneRecordFails() throws RepositoryException {
+        org.jahia.community.securityeventlog.SecurityEventLog failingOnce = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        java.util.List<SecurityEvent> recorded = new java.util.ArrayList<>();
+        org.mockito.Mockito.doThrow(new IllegalStateException("first"))
+                .doAnswer(invocation -> recorded.add(invocation.getArgument(0)))
+                .when(failingOnce).record(org.mockito.ArgumentMatchers.any());
+        listener.setEventLog(failingOnce);
+
+        listener.onEvent(events(event(Event.NODE_ADDED, "/groups/a", "alice", "jnt:group"),
+                event(Event.NODE_ADDED, "/groups/b", "alice", "jnt:group")));
+
+        assertEquals(1, recorded.size());
+        assertEquals("b", recorded.get(0).getTarget());
+    }
+
+    @Test
     public void ignoresAMoveAndAChangeOfAnotherKindOfNode() throws RepositoryException {
         listener.onEvent(events(event(Event.NODE_MOVED, BOB, "alice", "jnt:user"),
                 event(Event.NODE_ADDED, "/sites/acme/home", "alice", "jnt:page")));

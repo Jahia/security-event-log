@@ -1,24 +1,36 @@
 package org.jahia.community.securityeventlog.config;
 
+import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /** A kind of HTTP request that the module records, such as a call to the provisioning API. */
 public final class WatchedRequest {
 
     private static final String ANY_METHOD = "*";
     private static final String SEPARATOR = ":";
     private static final int PARTS = 3;
+    private static final char CONDITION_START = '?';
+    private static final Pattern CONDITION = Pattern.compile("([A-Za-z0-9_.-]{1,64})=([A-Za-z0-9_.-]{1,64})");
 
     private final String eventType;
     private final String method;
     private final String pathPrefix;
+    private final String parameterName;
+    private final String parameterValue;
 
-    private WatchedRequest(String eventType, String method, String pathPrefix) {
+    private WatchedRequest(String eventType, String method, String pathPrefix, String parameterName, String parameterValue) {
         this.eventType = eventType;
         this.method = method;
         this.pathPrefix = pathPrefix;
+        this.parameterName = parameterName;
+        this.parameterValue = parameterValue;
     }
 
     /**
-     * @param text a rule "EVENT_TYPE:METHOD:/path/prefix"; the method "*" matches every method
+     * @param text a rule "EVENT_TYPE:METHOD:/path/prefix", or "EVENT_TYPE:METHOD:/path/prefix?name=value"
+     *             for the requests that have this value of this parameter; the method "*" matches every
+     *             method
      * @return the rule, or null when the text is not valid
      */
     public static WatchedRequest parse(String text) {
@@ -31,17 +43,23 @@ public final class WatchedRequest {
         }
         String eventType = parts[0].trim();
         String method = parts[1].trim();
-        String prefix = parts[2].trim();
+        String target = parts[2].trim();
+        int condition = target.indexOf(CONDITION_START);
+        String prefix = condition < 0 ? target : target.substring(0, condition);
         if (!Settings.isEventType(eventType) || method.isEmpty() || !prefix.startsWith("/")) {
             return null;
         }
-        return new WatchedRequest(eventType, method, prefix);
+        if (condition < 0) {
+            return new WatchedRequest(eventType, method, prefix, null, null);
+        }
+        Matcher matcher = CONDITION.matcher(target.substring(condition + 1));
+        return matcher.matches() ? new WatchedRequest(eventType, method, prefix, matcher.group(1), matcher.group(2)) : null;
     }
 
     /**
      * @param requestMethod the method of a request
      * @param path          the path of the request inside the web application, already normalised
-     * @return true when the request is one that this rule records
+     * @return true when the method and the path are the ones of this rule
      */
     public boolean matches(String requestMethod, String path) {
         if (path == null || !(ANY_METHOD.equals(method) || method.equalsIgnoreCase(requestMethod))) {
@@ -50,12 +68,21 @@ public final class WatchedRequest {
         return path.equals(pathPrefix) || path.startsWith(pathPrefix.endsWith("/") ? pathPrefix : pathPrefix + "/");
     }
 
+    /**
+     * @param parameters gives the first value of a parameter of the request, or null
+     * @return true when the rule has no condition on a parameter, or when the request has the value
+     */
+    public boolean matchesParameter(UnaryOperator<String> parameters) {
+        return parameterName == null || parameterValue.equals(parameters.apply(parameterName));
+    }
+
     public String getEventType() {
         return eventType;
     }
 
     @Override
     public String toString() {
-        return eventType + SEPARATOR + method + SEPARATOR + pathPrefix;
+        String rule = eventType + SEPARATOR + method + SEPARATOR + pathPrefix;
+        return parameterName == null ? rule : rule + CONDITION_START + parameterName + "=" + parameterValue;
     }
 }

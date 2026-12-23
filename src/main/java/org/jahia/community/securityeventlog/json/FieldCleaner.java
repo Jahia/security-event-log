@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.json;
 
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The rules for a value before it goes in a log line: a length limit that always shows what it cut,
@@ -13,11 +14,15 @@ public final class FieldCleaner {
     /** The longest name of a detail field. */
     public static final int MAX_KEY_LENGTH = 64;
 
+    /** A field whose name contains one of these words may hold a secret. */
     private static final String[] SECRET_PARTS = {
-        "password", "passwd", "secret", "credential", "authorization", "cookie", "jsessionid",
-        "sessionid", "apikey", "privatekey", "digest"
+        "password", "passwd", "passphrase", "pwd", "secret", "credential", "authorization", "bearer", "jwt",
+        "cookie", "jsessionid", "sessionid", "apikey", "accesskey", "privatekey", "digest", "token"
     };
-    private static final String TOKEN = "token";
+    /** Short words that mean a secret only when they are the whole name. */
+    private static final Set<String> SECRET_NAMES = Set.of("pass", "sid", "session", "auth", "key");
+    /** Names that contain a word of {@link #SECRET_PARTS} and never hold a secret. */
+    private static final Set<String> SAFE_NAMES = Set.of("tokenname");
 
     private FieldCleaner() {
         // static helpers only
@@ -29,10 +34,20 @@ public final class FieldCleaner {
      *         that it leaves out; null for null
      */
     public static String limit(String value) {
-        if (value == null || value.length() <= MAX_VALUE_LENGTH) {
+        return limit(value, MAX_VALUE_LENGTH);
+    }
+
+    /**
+     * @param value     a value, possibly null
+     * @param maxLength the longest value to keep
+     * @return the value, cut at maxLength with the marker "(+N)" for the N characters that it leaves
+     *         out; null for null
+     */
+    public static String limit(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
             return value;
         }
-        int end = MAX_VALUE_LENGTH;
+        int end = maxLength;
         // Never cut between the two halves of a character outside the basic plane.
         if (Character.isHighSurrogate(value.charAt(end - 1))) {
             end--;
@@ -46,12 +61,18 @@ public final class FieldCleaner {
      */
     public static boolean isSecretKey(String key) {
         String name = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(".", "");
+        if (SAFE_NAMES.contains(name)) {
+            return false;
+        }
+        if (SECRET_NAMES.contains(name)) {
+            return true;
+        }
         for (String part : SECRET_PARTS) {
             if (name.contains(part)) {
                 return true;
             }
         }
-        return name.equals(TOKEN) || name.endsWith(TOKEN);
+        return false;
     }
 
     /**
