@@ -1,0 +1,316 @@
+# Security Event Log
+
+Security Event Log is a Jahia 8.2 module that writes one JSON line for each security event to a
+file that a SIEM can collect. A SIEM is a Security Information and Event Management system.
+
+The module records the events that the Jahia core produces:
+
+- logins, failed logins and logouts,
+- changes of users, groups, roles, access rights and personal API tokens,
+- changes of modules and of OSGi configurations,
+- calls to administration endpoints, such as the provisioning API and the Groovy console.
+
+Another module can add its own events with one OSGi call and no dependency on this module.
+
+The module helps an organisation to meet controls 8.15 (Logging) and 8.16 (Monitoring activities) of
+ISO/IEC 27001:2022 Annex A.
+
+```bash
+mvn clean install
+# then deploy target/security-event-log-1.0.0-SNAPSHOT.jar as any other Jahia module
+```
+
+The module then writes to `security-events.log` in the log folder of Jahia, with no configuration.
+
+## Requirements
+
+- Jahia 8.2.3.0 or later. The lab test of this module ran on Jahia 8.2.3.12.
+- Java 11 and Maven to build the module.
+
+## An example of a line
+
+Each event is one line of JSON. This example shows one event on several lines to make it readable.
+
+```json
+{
+  "timestamp": "2026-12-23T20:45:38.412Z",
+  "schemaVersion": "1.0",
+  "eventId": "786d496c-285b-4c5c-b91b-06a14170a4df",
+  "eventType": "ACL_ENTRY_ADDED",
+  "category": "access-control",
+  "outcome": "success",
+  "actor": "root",
+  "target": "alice",
+  "site": "digitall",
+  "path": "/sites/digitall",
+  "sourceIp": "198.51.100.5",
+  "node": "dx-56c0cf32-d815-47ab-8e6f-0379027c36ce",
+  "source": "jcr",
+  "context": "request",
+  "detail": {"entry": "GRANT_u_alice", "aceType": "GRANT", "principalType": "user", "roles": "editor"}
+}
+```
+
+## The fields of a line
+
+The fields always come in the order of this table. A field that has no value is absent.
+
+| Field | Content |
+| -- | -- |
+| `timestamp` | The time of the event in UTC, in the ISO 8601 format with milliseconds. |
+| `schemaVersion` | The version of this format, `1.0`. |
+| `eventId` | A random UUID, which identifies the line. |
+| `eventType` | The type of the event, in capital letters, as in [The events](#the-events). |
+| `category` | The group of the event type, for example `authentication` or `access-control`. |
+| `outcome` | `success`, `failure` or `denied`. |
+| `actor` | The name of the user who did the action. A guest has no `actor`. |
+| `effectiveUser` | The user whose rights the actor used, when the actor was elevated to another user. |
+| `target` | The object of the action: a user name, a group name, a module name or a configuration PID. |
+| `site` | The key of the site, when the path of the event is in a site. |
+| `path` | The path of the JCR node, or the path of the HTTP request. The query string is never included. |
+| `sourceIp` | The address of the client, as [The source address](#the-source-address) describes. |
+| `node` | The identifier of the Jahia node, from the system property `cluster.node.serverId`. |
+| `source` | The collector that produced the event, as the next table shows. |
+| `context` | `request` when the event occurred in an HTTP request, `background` in other cases. |
+| `reason` | A short code that explains a failure or a refusal. |
+| `sessionRef` | The SHA-256 hash of the HTTP session identifier, in hexadecimal. |
+| `detail` | An object of text fields that are specific to the event type. |
+
+The `sessionRef` value is the same hash that Jahia writes in `jahia_access.log`, so you can join the
+two files. The session identifier itself is never written.
+
+The `source` field has one of these values:
+
+| Value | Origin of the event |
+| -- | -- |
+| `core` | An OSGi event that the Jahia core sent for a login or a logout. |
+| `valve` | The valve that the module adds to the authentication pipeline of Jahia. |
+| `jcr` | A change in the JCR repository. |
+| `osgi` | A change of a bundle or of an OSGi configuration. |
+| `request` | An HTTP request that the configuration key `watchedRequests` lists. |
+| `eventadmin` | An event that another bundle posted, as [Events from another module](#events-from-another-module) describes. |
+| `security-event-log` | The module itself. |
+
+Each line contains only printable ASCII characters. The module writes every other character as a
+`\uXXXX` escape. The module cuts a value at 512 characters and adds `(+N)`, where N is the number
+of characters that it removed.
+
+## The events
+
+The last column gives the control of ISO/IEC 27001:2022 Annex A that the event supports most
+directly. Every event also supports controls 8.15 (Logging) and 8.16 (Monitoring activities).
+
+### Authentication
+
+| Event type | When the module records it | Control |
+| -- | -- | -- |
+| `LOGIN_SUCCESS` | Jahia authenticated a user and opened a session. | 8.5 Secure authentication |
+| `LOGIN_FAILURE` | Jahia rejected a login form, or rejected the credentials of an `Authorization` header. | 8.5 Secure authentication |
+| `LOGOUT` | A user used the logout URL of Jahia. | 8.5 Secure authentication |
+
+A `LOGIN_FAILURE` event of a login form has one of these `reason` values: `bad_password`,
+`unknown_user`, `account_locked` or `logged_in_users_limit_reached`. Its `target` field is the user
+name that the client sent, and nothing proves that this account exists. A `LOGIN_FAILURE` event of
+an `Authorization` header has the reason `credentials_rejected` and no user name. Its
+`detail.method` field is the name of the scheme, for example `basic`.
+
+### Users, groups and API tokens
+
+| Event type | When the module records it | Control |
+| -- | -- | -- |
+| `USER_CREATED`, `USER_DELETED` | A user node was added or removed. | 5.16 Identity management |
+| `USER_UPDATED` | A property of a user changed. The field `detail.properties` lists the names of the properties. | 5.16 Identity management |
+| `USER_PASSWORD_CHANGED` | The password of an existing user changed. | 5.17 Authentication information |
+| `USER_LOCK_CHANGED` | An account was locked or unlocked. The field `detail.locked` gives the new state. | 5.18 Access rights |
+| `GROUP_CREATED`, `GROUP_DELETED`, `GROUP_UPDATED` | A group was added, removed or changed. | 5.18 Access rights |
+| `GROUP_MEMBER_ADDED`, `GROUP_MEMBER_REMOVED` | A member joined or left a group. The field `detail.member` gives the path of the member. | 5.18 Access rights |
+| `API_TOKEN_CREATED`, `API_TOKEN_DELETED`, `API_TOKEN_UPDATED` | A personal API token of a user was added, removed or changed. The field `detail.tokenName` gives its name. | 5.17 Authentication information |
+
+### Roles and access rights
+
+| Event type | When the module records it | Control |
+| -- | -- | -- |
+| `ACL_ENTRY_ADDED`, `ACL_ENTRY_REMOVED`, `ACL_ENTRY_CHANGED` | A role was granted to, or denied to, or removed from a user or a group on a node. | 5.18 Access rights |
+| `ACL_INHERITANCE_CHANGED` | A node started or stopped to inherit the access rights of its parent. | 8.3 Information access restriction |
+| `ACL_REMOVED` | The whole access control list of a node was removed. | 8.3 Information access restriction |
+| `ROLE_CREATED`, `ROLE_DELETED`, `ROLE_UPDATED` | The definition of a role was added, removed or changed. | 8.2 Privileged access rights |
+
+For an access control entry, `path` is the node that the entry protects and `target` is the user or
+the group. The `detail` object gives the type of the entry (`GRANT` or `DENY`) and its roles.
+
+### Modules, configurations and administration endpoints
+
+| Event type | When the module records it | Control |
+| -- | -- | -- |
+| `MODULE_INSTALLED`, `MODULE_UPDATED`, `MODULE_UNINSTALLED` | A bundle was installed, updated or uninstalled after the start of Jahia. | 8.19 Installation of software on operational systems |
+| `MODULE_STARTED`, `MODULE_STOPPED` | A bundle was started or stopped after the start of Jahia. | 8.32 Change management |
+| `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED` | An OSGi configuration was created, changed or deleted. The `target` field is its PID. | 8.9 Configuration management |
+| `PROVISIONING_API_CALL` | A client sent a `POST` request to the provisioning API. | 8.18 Use of privileged utility programs |
+| `GROOVY_CONSOLE_EXECUTION` | A client sent a `POST` request to the Groovy console of the tools. | 8.18 Use of privileged utility programs |
+
+The two request events come from the configuration key `watchedRequests`, and you can add other
+endpoints to that key. The `outcome` of a request event comes from the HTTP status:
+
+- `denied` for a status of 401 or 403, and for a redirect that Jahia sent before its session filter
+  ran. The reason is then `not_authenticated` or `not_authorized`.
+- `failure` for another status of 400 or more, and for a request that ended with an exception.
+- `success` in other cases.
+
+The module records that a call occurred, and who made it. The module does not record the body of
+the request, so the script of a Groovy console call is not in the log.
+
+### The log itself
+
+| Event type | When the module records it | Control |
+| -- | -- | -- |
+| `AUDIT_LOG_STARTED`, `AUDIT_LOG_STOPPED` | The module started or stopped. | 8.15 Logging |
+| `AUDIT_LOG_SETTINGS_CHANGED` | The configuration of the module changed. | 8.15 Logging |
+| `AUDIT_EVENTS_LOST` | The module lost events. The field `detail.count` gives their number. | 8.15 Logging |
+
+## The data that the module never writes
+
+The module does not write a password, a token, a session identifier, a cookie or the value of an
+`Authorization` header. These rules apply to each collector:
+
+- The module reads the names of the changed JCR properties, and it does not read their values. The
+  exceptions are the roles of an access control entry, the inheritance flag and the lock flag.
+- The module reads the PID of an OSGi configuration, and it does not read the properties of the
+  configuration.
+- The module reads the method, the path and the status of an HTTP request. It does not read the
+  query string, the body or the headers, apart from the name of the `Authorization` scheme.
+- The module drops a `detail` field whose name contains a word such as `password`, `secret`,
+  `token`, `cookie`, `credential` or `digest`.
+
+Set `logFailedLoginName` to `false` if your users sometimes type a password in the user name field
+of the login form.
+
+## Configuration
+
+The module installs the file `org.jahia.community.securityeventlog.cfg` in the `karaf/etc` folder
+of Jahia. Jahia applies a change of this file without a restart. Each key is optional.
+
+| Key | Default | Effect |
+| -- | -- | -- |
+| `enabled` | `true` | The value `false` stops the record of every event. |
+| `directory` | empty | The folder of the log file. An empty value means the log folder of Jahia. |
+| `fileName` | `security-events.log` | The name of the active log file. |
+| `maxFileSizeMb` | `50` | The module rotates the file when it reaches this size, and when the UTC day changes. |
+| `retentionDays` | `0` | The number of days that the module keeps a rotated file. The value `0` keeps every file. |
+| `queueSize` | `10000` | The number of events that can wait for the disk. |
+| `clientIpHeader` | empty | The header in which a reverse proxy gives the address of the client. |
+| `trustedProxies` | empty | The addresses or CIDR ranges of the reverse proxies, separated by commas. |
+| `watchedRequests` | see below | The HTTP requests to record, as a list of `EVENT_TYPE:METHOD:/path` items. |
+| `logFailedLoginName` | `true` | The value `false` removes the user name from a `LOGIN_FAILURE` event. |
+
+The default value of `watchedRequests` is
+`PROVISIONING_API_CALL:POST:/modules/api/provisioning, GROOVY_CONSOLE_EXECUTION:POST:/modules/tools/groovyConsole.jsp`.
+The method `*` matches every method. A path matches the same path and every path below it. To
+record no request, keep the key and give it an empty value.
+
+## The log files
+
+The module creates the active file with read and write access for the user of Jahia only. The
+module renames the active file to `security-events-<date>.<number>.log` when the UTC day changes,
+and when the file reaches `maxFileSizeMb`.
+
+The module does not send events over the network. Use the file collector of your SIEM to read the
+active file, for example Filebeat, the Datadog Agent or the `imfile` module of rsyslog. Configure
+the collector to parse each line as JSON and to use `timestamp` as the time of the event.
+
+In a cluster, each Jahia node writes its own file, so collect the file of every node. Synchronise
+the clocks of the nodes, as control 8.17 (Clock synchronisation) asks.
+
+## The source address
+
+The `sourceIp` field is the address that the servlet container gives for the connection. The
+official Jahia Docker image configures the `RemoteIpValve` of Tomcat. With this valve, Tomcat
+replaces the address of the connection with the `X-Forwarded-For` header when the connection comes
+from a private address.
+
+In the lab test, a client on the Docker network sent a false `X-Forwarded-For` header, and the
+event contained the false address. Make sure that only your reverse proxy can reach the HTTP port
+of Jahia.
+
+When Tomcat has no `RemoteIpValve`, set `clientIpHeader` and `trustedProxies`. The module then
+reads the header only when the connection comes from an address of `trustedProxies`.
+
+## Events from another module
+
+A module adds an event to the log when it posts an OSGi Event Admin event to a topic that starts
+with `org/jahia/community/security/audit/`. The last part of the topic is the event type. The
+module that posts the event needs no dependency on Security Event Log. If Security Event Log is not
+installed, the Event Admin service drops the event and reports no error.
+
+```java
+@Reference
+private EventAdmin eventAdmin;
+
+void recordFactorReset(String administrator, String user, String clientAddress) {
+    Map<String, Object> properties = new HashMap<>();
+    properties.put("actor", administrator);
+    properties.put("target", user);
+    properties.put("outcome", "success");
+    properties.put("sourceIp", clientAddress);
+    properties.put("category", "mfa");
+    properties.put("factor", "totp");
+    eventAdmin.postEvent(new Event("org/jahia/community/security/audit/MFA_FACTOR_RESET", properties));
+}
+```
+
+The contract of the topic is version 1.0, and it has these rules:
+
+- The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
+  with a letter.
+- These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
+  `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
+- The `outcome` value is `success`, `failure` or `denied`. The default is `success`.
+- The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
+  time at which Security Event Log received the event.
+- Every other property becomes a field of `detail`. The module accepts 20 such fields for one
+  event.
+- A property value is a `String`, a `Number` or a `Boolean`. The module ignores a value of another
+  type, and it never calls `toString()` on an object.
+- The module ignores a property whose name contains a word such as `password` or `token`. The field
+  `detail.ignoredProperties` lists the names of the ignored properties.
+
+Use `postEvent`, which is asynchronous, so that the log never slows the module that posts. The
+Event Admin service delivers the event on another thread than the thread of the HTTP request. For
+that reason, the module that posts must give `actor` and `sourceIp` itself.
+
+Do not post a secret, and do not post a request or a session object. For `sessionRef`, post the
+SHA-256 hash of the session identifier in hexadecimal.
+
+Every bundle of the Jahia server can post to this topic. The value `eventadmin` in the `source`
+field shows that an event came from the topic and not from a collector of this module.
+
+## Limits
+
+- **Delivery.** The module writes events from a queue in memory. If Jahia stops abruptly, the
+  events that wait in the queue are lost. If the queue is full, the module drops new events and
+  then records one `AUDIT_EVENTS_LOST` event.
+- **Session expiry.** The module records a `LOGOUT` event only when a user uses the logout URL. A
+  session that expires produces no event.
+- **Login events.** The `LOGIN_SUCCESS` and `LOGOUT` events depend on the Jahia properties
+  `fireLoginEvent` and `fireLogoutEvent`, which are `true` by default.
+- **System sessions.** Jahia makes some changes with a system session, for example the removal of
+  a user. The event then has `detail.jcrSession` set to `system`. Its `actor` is the user of the
+  HTTP request, or `system` when the change did not occur in a request.
+- **Workspace.** The module observes the `default` workspace of the JCR repository.
+- **Cluster.** A Jahia node records the changes that it made itself. The node does not record a
+  change that another node made, because the other node records that change in its own file.
+- **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
+  `watchedRequests` lists its path.
+- **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
+  attributes of `jahia-sudo`. No test covers this case with `jahia-sudo` installed.
+
+## Tests
+
+The unit tests run with `mvn test`. They are 129 tests, and JaCoCo reports a line coverage of 96 %.
+
+The folder `tests/lab` contains a scenario for a Jahia lab of Cortex. The scenario creates two test
+users, changes their rights, calls the administration endpoints and removes the users. The script
+`verify.py` then checks that the log contains 32 expected events. It also checks that no line
+contains a secret of the scenario. `tests/lab/run.sh` gives the command.
+
+The scenario passed on Jahia 8.2.3.12 on a standalone node. No test covers a cluster, a single
+sign-on login, or the rotation of the file on a real server.
