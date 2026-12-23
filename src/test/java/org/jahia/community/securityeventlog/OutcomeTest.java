@@ -1,0 +1,26 @@
+package org.jahia.community.securityeventlog;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+public class OutcomeTest {
+
+    @Test
+    public void parsesAnOutcomeInAnyCase() {
+        assertEquals(Outcome.DENIED, Outcome.parse(" Denied "));
+        assertEquals(Outcome.SUCCESS, Outcome.parse("success"));
+    }
+
+    @Test
+    public void returnsNullForATextThatNamesNoOutcome() {
+        assertNull(Outcome.parse("maybe"));
+        assertNull(Outcome.parse(null));
+    }
+
+    @Test
+    public void writesTheOutcomeInLowerCase() {
+        assertEquals("failure", Outcome.FAILURE.text());
+    }
+}

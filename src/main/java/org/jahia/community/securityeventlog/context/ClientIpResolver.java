@@ -1,0 +1,76 @@
+package org.jahia.community.securityeventlog.context;
+
+import org.jahia.community.securityeventlog.config.Settings;
+
+import javax.servlet.http.HttpServletRequest;
+import java.net.InetAddress;
+import java.util.List;
+
+/**
+ * Finds the address of the client of a request. The address of the connection is the answer, unless
+ * the connection comes from a proxy that the settings trust: then the header of the proxy is read.
+ * A header that any client can send is never trusted on its own.
+ */
+public final class ClientIpResolver {
+
+    private static final String SEPARATOR = ",";
+
+    private ClientIpResolver() {
+        // static helpers only
+    }
+
+    /**
+     * @param request  the request
+     * @param settings the settings in force
+     * @return the address of the client, or the address of the connection when the header gives none
+     */
+    public static String resolve(HttpServletRequest request, Settings settings) {
+        String remote = request.getRemoteAddr();
+        String headerName = settings.getClientIpHeader();
+        if (headerName.isEmpty() || !isTrusted(remote, settings.getTrustedProxies())) {
+            return remote;
+        }
+        return fromHeader(remote, request.getHeader(headerName), settings.getTrustedProxies());
+    }
+
+    /**
+     * Reads the header from the right, which is the side that the nearest proxy wrote. The first
+     * address that is not a trusted proxy is the client. An entry that is not an address ends the
+     * reading: what is on its left cannot be trusted.
+     */
+    static String fromHeader(String remote, String header, List<CidrRange> trusted) {
+        if (header == null) {
+            return remote;
+        }
+        String[] entries = header.split(SEPARATOR);
+        String candidate = remote;
+        for (int i = entries.length - 1; i >= 0; i--) {
+            String entry = entries[i].trim();
+            InetAddress address = IpLiterals.parse(entry);
+            if (address == null) {
+                return candidate;
+            }
+            candidate = entry;
+            if (!isTrusted(address, trusted)) {
+                return candidate;
+            }
+        }
+        return candidate;
+    }
+
+    private static boolean isTrusted(String text, List<CidrRange> trusted) {
+        return isTrusted(IpLiterals.parse(text), trusted);
+    }
+
+    private static boolean isTrusted(InetAddress address, List<CidrRange> trusted) {
+        if (address == null) {
+            return false;
+        }
+        for (CidrRange range : trusted) {
+            if (range.contains(address)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

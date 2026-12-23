@@ -1,0 +1,175 @@
+package org.jahia.community.securityeventlog.sink;
+
+import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.community.securityeventlog.config.Settings;
+import org.jahia.community.securityeventlog.context.RequestContext;
+import org.junit.After;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import javax.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+
+public class SecurityEventLogImplTest {
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private final MutableClock clock = new MutableClock("2026-12-23T10:00:00Z");
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+    private final List<Settings> opened = new ArrayList<>();
+
+    private final LineSink memory = new LineSink() {
+        @Override
+        public void write(String line) {
+            lines.add(line);
+        }
+
+        @Override
+        public void close() {
+            // nothing to release
+        }
+    };
+
+    @After
+    public void clearThread() {
+        RequestContext.restore(null);
+        System.clearProperty("cluster.node.serverId");
+    }
+
+    private SecurityEventLogImpl log() {
+        return new SecurityEventLogImpl(clock, settings -> {
+            opened.add(settings);
+            return memory;
+        });
+    }
+
+    private static SecurityEvent event(String type) {
+        return SecurityEvent.builder(type, "c", "s").build();
+    }
+
+    @Test
+    public void reportsItsStartAndItsStopInTheLog() {
+        SecurityEventLogImpl log = log();
+
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0).contains("\"eventType\":\"AUDIT_LOG_STARTED\""));
+        assertTrue(lines.get(1).contains("\"eventType\":\"AUDIT_LOG_STOPPED\""));
+    }
+
+    @Test
+    public void writesAnEventWithTheTimeTheNodeAndTheRequestContext() {
+        System.setProperty("cluster.node.serverId", "node-a");
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        RequestContext.open(mock(HttpServletRequest.class), "203.0.113.9", "alice");
+
+        log.record(event("USER_CREATED"));
+        log.deactivate();
+
+        String line = lines.get(1);
+        assertTrue(line, line.startsWith("{\"timestamp\":\"2026-12-23T10:00:00.000Z\",\"schemaVersion\":\"1.0\",\"eventId\":\""));
+        assertTrue(line, line.contains("\"actor\":\"alice\""));
+        assertTrue(line, line.contains("\"sourceIp\":\"203.0.113.9\""));
+        assertTrue(line, line.contains("\"node\":\"node-a\""));
+        assertTrue(line, line.contains("\"context\":\"request\""));
+    }
+
+    @Test
+    public void recordsNothingWhenItIsDisabled() {
+        SecurityEventLogImpl log = log();
+
+        log.activate(Map.of("enabled", "false"));
+        log.record(event("USER_CREATED"));
+        log.deactivate();
+
+        assertTrue(lines.isEmpty());
+        assertTrue(opened.isEmpty());
+        assertFalse(log.settings().isEnabled());
+    }
+
+    @Test
+    public void ignoresANullEventAndAnEventAfterItStopped() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+
+        log.record(null);
+        log.deactivate();
+        log.record(event("USER_CREATED"));
+
+        assertEquals(2, lines.size());
+    }
+
+    @Test
+    public void appliesNewSettingsAndReportsTheChange() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+
+        log.modified(Map.of("queueSize", "5"));
+        log.deactivate();
+
+        assertEquals(2, opened.size());
+        assertEquals(5, log.settings().getQueueSize());
+        assertTrue(lines.get(1).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_CHANGED\""));
+    }
+
+    @Test
+    public void staysStoppedWhenNoSinkCanBeOpened() {
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> null);
+
+        log.activate(new HashMap<>());
+        log.record(event("USER_CREATED"));
+        log.deactivate();
+
+        assertTrue(lines.isEmpty());
+    }
+
+    @Test
+    public void writesToAFileInTheConfiguredFolder() throws IOException {
+        Path directory = folder.getRoot().toPath().resolve("logs");
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, null);
+
+        log.activate(Map.of("directory", directory.toString(), "fileName", "audit.json"));
+        log.record(event("USER_CREATED"));
+        log.deactivate();
+
+        List<String> written = Files.readAllLines(directory.resolve("audit.json"));
+        assertEquals(3, written.size());
+        assertTrue(written.get(1).contains("\"eventType\":\"USER_CREATED\""));
+    }
+
+    @Test
+    public void recordsNothingWhenNoFolderIsKnown() {
+        String saved = System.getProperty("jahia.log.dir");
+        System.clearProperty("jahia.log.dir");
+        try {
+            SecurityEventLogImpl log = new SecurityEventLogImpl();
+
+            log.activate(new HashMap<>());
+            log.record(event("USER_CREATED"));
+            log.deactivate();
+
+            assertTrue(log.settings().isEnabled());
+        } finally {
+            if (saved != null) {
+                System.setProperty("jahia.log.dir", saved);
+            }
+        }
+    }
+}

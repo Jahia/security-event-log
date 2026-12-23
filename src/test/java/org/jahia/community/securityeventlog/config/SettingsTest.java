@@ -1,0 +1,116 @@
+package org.jahia.community.securityeventlog.config;
+
+import org.junit.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class SettingsTest {
+
+    private static Settings parse(String... keysAndValues) {
+        Map<String, Object> properties = new HashMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            properties.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return Settings.parse(properties);
+    }
+
+    @Test
+    public void usesTheDefaultsWhenTheConfigurationIsEmpty() {
+        Settings settings = Settings.parse(null);
+
+        assertTrue(settings.isEnabled());
+        assertEquals("", settings.getDirectory());
+        assertEquals("security-events.log", settings.getFileName());
+        assertEquals(50L * 1024 * 1024, settings.getMaxFileSizeBytes());
+        assertEquals(0, settings.getRetentionDays());
+        assertEquals(10_000, settings.getQueueSize());
+        assertEquals("", settings.getClientIpHeader());
+        assertTrue(settings.getTrustedProxies().isEmpty());
+        assertEquals(2, settings.getWatchedRequests().size());
+        assertTrue(settings.isLogFailedLoginName());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void readsEveryKey() {
+        Settings settings = parse("enabled", "false", "directory", " /var/log/audit ", "fileName", "sec.json",
+                "maxFileSizeMb", "5", "retentionDays", "30", "queueSize", "100", "clientIpHeader", "X-Forwarded-For",
+                "trustedProxies", "10.0.0.0/8, ::1", "watchedRequests", "TOOLS_ACCESS:*:/modules/tools",
+                "logFailedLoginName", "FALSE");
+
+        assertFalse(settings.isEnabled());
+        assertEquals("/var/log/audit", settings.getDirectory());
+        assertEquals("sec.json", settings.getFileName());
+        assertEquals(5L * 1024 * 1024, settings.getMaxFileSizeBytes());
+        assertEquals(30, settings.getRetentionDays());
+        assertEquals(100, settings.getQueueSize());
+        assertEquals("X-Forwarded-For", settings.getClientIpHeader());
+        assertEquals(2, settings.getTrustedProxies().size());
+        assertEquals("TOOLS_ACCESS:*:/modules/tools", settings.getWatchedRequests().get(0).toString());
+        assertFalse(settings.isLogFailedLoginName());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void replacesAValueThatIsNotValidByItsDefaultAndNamesTheKey() {
+        Settings settings = parse("enabled", "yes", "fileName", "../../etc/passwd", "maxFileSizeMb", "0",
+                "queueSize", "many", "clientIpHeader", "X Forwarded", "trustedProxies", "10.0.0.0/8, proxy.local",
+                "watchedRequests", "lower:POST:/x, GOOD_ONE:POST:/y");
+
+        assertTrue(settings.isEnabled());
+        assertEquals("security-events.log", settings.getFileName());
+        assertEquals(50L * 1024 * 1024, settings.getMaxFileSizeBytes());
+        assertEquals(10_000, settings.getQueueSize());
+        assertEquals("", settings.getClientIpHeader());
+        assertEquals(1, settings.getTrustedProxies().size());
+        assertEquals(1, settings.getWatchedRequests().size());
+        assertEquals(7, settings.getWarnings().size());
+        for (String warning : settings.getWarnings()) {
+            assertFalse("A warning must not repeat a value", warning.contains("passwd") || warning.contains("proxy.local"));
+        }
+    }
+
+    @Test
+    public void recordsNoRequestWhenTheKeyIsPresentAndEmpty() {
+        assertTrue(parse("watchedRequests", "").getWatchedRequests().isEmpty());
+    }
+
+    @Test
+    public void findsTheRuleOfAWatchedRequest() {
+        Settings settings = Settings.parse(null);
+
+        assertEquals("PROVISIONING_API_CALL", settings.findWatched("POST", "/modules/api/provisioning").getEventType());
+        assertEquals("PROVISIONING_API_CALL", settings.findWatched("post", "/modules/api/provisioning/x").getEventType());
+        assertEquals("GROOVY_CONSOLE_EXECUTION", settings.findWatched("POST", "/modules/tools/groovyConsole.jsp").getEventType());
+        assertNull(settings.findWatched("GET", "/modules/api/provisioning"));
+        assertNull(settings.findWatched("POST", "/modules/api/provisioningX"));
+        assertNull(settings.findWatched("POST", null));
+    }
+
+    @Test
+    public void refusesAWatchedRequestRuleThatIsNotComplete() {
+        assertNull(WatchedRequest.parse(null));
+        assertNull(WatchedRequest.parse("A_TYPE:POST"));
+        assertNull(WatchedRequest.parse("A_TYPE::/x"));
+        assertNull(WatchedRequest.parse("A_TYPE:POST:x"));
+        assertNotNull(WatchedRequest.parse("A_TYPE:*:/x/"));
+        assertTrue(WatchedRequest.parse("A_TYPE:*:/x/").matches("DELETE", "/x/y"));
+    }
+
+    @Test
+    public void acceptsOnlyCapitalNamesAsEventTypes() {
+        assertTrue(Settings.isEventType("SESSION_TERMINATED"));
+        assertTrue(Settings.isEventType("MFA2_RESET"));
+        assertFalse(Settings.isEventType("session"));
+        assertFalse(Settings.isEventType("AB"));
+        assertFalse(Settings.isEventType("A/B_C"));
+        assertFalse(Settings.isEventType(null));
+    }
+}

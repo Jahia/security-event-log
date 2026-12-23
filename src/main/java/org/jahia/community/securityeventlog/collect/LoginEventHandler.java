@@ -1,0 +1,87 @@
+package org.jahia.community.securityeventlog.collect;
+
+import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.community.securityeventlog.SecurityEventLog;
+import org.jahia.community.securityeventlog.context.ClientIpResolver;
+import org.jahia.community.securityeventlog.context.SessionRef;
+import org.jahia.params.valves.AuthValveContext;
+import org.jahia.services.usermanager.JahiaUser;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.event.Event;
+import org.osgi.service.event.EventConstants;
+import org.osgi.service.event.EventHandler;
+
+import javax.servlet.http.HttpServletRequest;
+import java.util.function.Supplier;
+
+/**
+ * Records the logins and the logouts that the Jahia core announces. The core sends both events on
+ * the thread of the request, before the request ends.
+ */
+@Component(service = EventHandler.class, immediate = true, property = {
+        EventConstants.EVENT_TOPIC + "=" + LoginEventHandler.TOPIC_LOGIN,
+        EventConstants.EVENT_TOPIC + "=" + LoginEventHandler.TOPIC_LOGOUT})
+public class LoginEventHandler implements EventHandler {
+
+    static final String TOPIC_LOGIN = "org/jahia/usersgroups/login/LOGIN";
+    static final String TOPIC_LOGOUT = "org/jahia/usersgroups/login/LOGOUT";
+    static final String EVENT_LOGIN = "LOGIN_SUCCESS";
+    static final String EVENT_LOGOUT = "LOGOUT";
+
+    private SecurityEventLog eventLog;
+    private Supplier<String> currentUser = CurrentUser::name;
+
+    @Reference
+    public void setEventLog(SecurityEventLog eventLog) {
+        this.eventLog = eventLog;
+    }
+
+    /** For the tests. */
+    void setCurrentUser(Supplier<String> currentUser) {
+        this.currentUser = currentUser;
+    }
+
+    @Override
+    public void handleEvent(Event event) {
+        if (TOPIC_LOGIN.equals(event.getTopic())) {
+            recordLogin(event);
+        } else if (TOPIC_LOGOUT.equals(event.getTopic())) {
+            recordLogout(event);
+        }
+    }
+
+    private void recordLogin(Event event) {
+        Object user = event.getProperty("user");
+        if (!(user instanceof JahiaUser)) {
+            return;
+        }
+        JahiaUser jahiaUser = (JahiaUser) user;
+        Object authContext = event.getProperty("authContext");
+        HttpServletRequest request = authContext instanceof AuthValveContext ? ((AuthValveContext) authContext).getRequest() : null;
+        Object origin = event.getProperty("source");
+        SecurityEvent.Builder builder = newEvent(EVENT_LOGIN, request)
+                .actor(jahiaUser.getUsername())
+                .site(jahiaUser.getRealm())
+                .detail("provider", jahiaUser.getProviderName())
+                .detail("via", origin == null ? null : origin.getClass().getSimpleName());
+        eventLog.record(builder.build());
+    }
+
+    private void recordLogout(Event event) {
+        Object request = event.getProperty("request");
+        HttpServletRequest httpRequest = request instanceof HttpServletRequest ? (HttpServletRequest) request : null;
+        eventLog.record(newEvent(EVENT_LOGOUT, httpRequest).actor(currentUser.get()).build());
+    }
+
+    private SecurityEvent.Builder newEvent(String eventType, HttpServletRequest request) {
+        SecurityEvent.Builder builder = SecurityEvent.builder(eventType, EventNames.CATEGORY_AUTHENTICATION, EventNames.SOURCE_CORE);
+        if (request != null) {
+            builder.sourceIp(ClientIpResolver.resolve(request, eventLog.settings()))
+                    .sessionRef(SessionRef.of(request))
+                    .context(EventNames.CONTEXT_REQUEST);
+        }
+        return builder;
+    }
+}

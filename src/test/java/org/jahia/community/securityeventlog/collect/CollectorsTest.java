@@ -1,0 +1,339 @@
+package org.jahia.community.securityeventlog.collect;
+
+import org.jahia.community.securityeventlog.Outcome;
+import org.jahia.community.securityeventlog.RecordingLog;
+import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.params.valves.AuthValveContext;
+import org.jahia.services.usermanager.JahiaUser;
+import org.junit.Before;
+import org.junit.Test;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.BundleEvent;
+import org.osgi.framework.Version;
+import org.osgi.service.cm.ConfigurationEvent;
+import org.osgi.service.event.Event;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Hashtable;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class CollectorsTest {
+
+    private static final String EXTERNAL_TOPIC = "org/jahia/community/security/audit/";
+
+    private RecordingLog log;
+
+    @Before
+    public void setUp() {
+        log = new RecordingLog();
+    }
+
+    private static HttpServletRequest request(String remoteAddr) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getRemoteAddr()).thenReturn(remoteAddr);
+        return request;
+    }
+
+    private ExternalEventHandler externalHandler() {
+        ExternalEventHandler handler = new ExternalEventHandler();
+        handler.setEventLog(log);
+        return handler;
+    }
+
+    private LoginEventHandler loginHandler() {
+        LoginEventHandler handler = new LoginEventHandler();
+        handler.setEventLog(log);
+        handler.setCurrentUser(() -> "alice");
+        return handler;
+    }
+
+    // --- events of other modules ---
+
+    @Test
+    public void recordsAnEventThatAnotherModulePosts() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("actor", "admin");
+        properties.put("target", "bob");
+        properties.put("site", "acme");
+        properties.put("path", "/sites/acme");
+        properties.put("sourceIp", "203.0.113.9");
+        properties.put("outcome", "denied");
+        properties.put("reason", "limit");
+        properties.put("sessionRef", "abc123");
+        properties.put("effectiveUser", "root");
+        properties.put("timestamp", "2026-12-23T09:00:00Z");
+        properties.put("category", "session");
+        properties.put("count", 3);
+        properties.put("forced", Boolean.TRUE);
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "USER_SESSIONS_TERMINATED", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals("USER_SESSIONS_TERMINATED", event.getEventType());
+        assertEquals("session", event.getCategory());
+        assertEquals("eventadmin", event.getSource());
+        assertEquals("admin", event.getActor());
+        assertEquals("root", event.getEffectiveUser());
+        assertEquals("bob", event.getTarget());
+        assertEquals("acme", event.getSite());
+        assertEquals("/sites/acme", event.getPath());
+        assertEquals("203.0.113.9", event.getSourceIp());
+        assertEquals(Outcome.DENIED, event.getOutcome());
+        assertEquals("limit", event.getReason());
+        assertEquals("abc123", event.getSessionRef());
+        assertEquals(Instant.parse("2026-12-23T09:00:00Z"), event.getTimestamp());
+        assertEquals("3", event.getDetail().get("count"));
+        assertEquals("true", event.getDetail().get("forced"));
+    }
+
+    @Test
+    public void givesDefaultsToAnExternalEventWithNoProperty() {
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", new HashMap<String, Object>()));
+
+        SecurityEvent event = log.single();
+        assertEquals("external", event.getCategory());
+        assertEquals(Outcome.SUCCESS, event.getOutcome());
+        assertNull(event.getTimestamp());
+        assertTrue(event.getDetail().isEmpty());
+    }
+
+    @Test
+    public void leavesOutAPropertyThatMayHoldASecretAndNamesIt() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("password", "hunter2");
+        properties.put("accessToken", "abc");
+        properties.put("factor", "totp");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_FAILED", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals("totp", event.getDetail().get("factor"));
+        assertFalse(event.getDetail().containsKey("password"));
+        assertFalse(event.getDetail().containsValue("hunter2"));
+        assertFalse(event.getDetail().containsValue("abc"));
+        String ignored = event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED);
+        assertTrue(ignored, ignored.contains("password") && ignored.contains("accessToken"));
+    }
+
+    @Test
+    public void neverTurnsAnObjectPropertyIntoText() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("request", request("203.0.113.9"));
+        properties.put("actor", new StringBuilder("not a text"));
+        properties.put("bad key", "x");
+        properties.put("outcome", "unknown");
+        properties.put("timestamp", "yesterday");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "SOME_EVENT", properties));
+
+        SecurityEvent event = log.single();
+        assertNull(event.getActor());
+        assertNull(event.getTimestamp());
+        assertEquals(Outcome.SUCCESS, event.getOutcome());
+        assertEquals("request", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+        assertEquals(1, event.getDetail().size());
+    }
+
+    @Test
+    public void limitsTheNumberOfDetailFieldsOfAnExternalEvent() {
+        Map<String, Object> properties = new HashMap<>();
+        for (int i = 0; i < ExternalEventHandler.MAX_DETAIL_FIELDS + 5; i++) {
+            properties.put("field" + i, "v");
+        }
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "BIG_EVENT", properties));
+
+        assertEquals(ExternalEventHandler.MAX_DETAIL_FIELDS + 1, log.single().getDetail().size());
+    }
+
+    @Test
+    public void refusesAnExternalEventWhoseTypeIsNotACapitalName() {
+        ExternalEventHandler handler = externalHandler();
+
+        handler.handleEvent(new Event(EXTERNAL_TOPIC + "lowercase", new HashMap<String, Object>()));
+        handler.handleEvent(new Event(EXTERNAL_TOPIC + "A/NESTED_TYPE", new HashMap<String, Object>()));
+        handler.handleEvent(new Event("org/other/TOPIC_NAME", new HashMap<String, Object>()));
+
+        assertTrue(log.events().isEmpty());
+    }
+
+    // --- login and logout ---
+
+    @Test
+    public void recordsALoginWithItsUserItsAddressAndItsSessionReference() {
+        HttpServletRequest request = request("198.51.100.5");
+        HttpSession session = mock(HttpSession.class);
+        when(session.getId()).thenReturn("abc");
+        when(request.getSession(false)).thenReturn(session);
+        AuthValveContext authContext = mock(AuthValveContext.class);
+        when(authContext.getRequest()).thenReturn(request);
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn("bob");
+        when(user.getRealm()).thenReturn("acme");
+        when(user.getProviderName()).thenReturn("default");
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("user", user);
+        properties.put("authContext", authContext);
+        properties.put("source", this);
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, properties));
+
+        SecurityEvent event = log.single();
+        assertEquals("LOGIN_SUCCESS", event.getEventType());
+        assertEquals("authentication", event.getCategory());
+        assertEquals("core", event.getSource());
+        assertEquals("bob", event.getActor());
+        assertEquals("acme", event.getSite());
+        assertEquals("198.51.100.5", event.getSourceIp());
+        assertEquals("request", event.getContext());
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", event.getSessionRef());
+        assertEquals("default", event.getDetail().get("provider"));
+        assertEquals("CollectorsTest", event.getDetail().get("via"));
+    }
+
+    @Test
+    public void recordsALoginThatCarriesNoRequest() {
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn("bob");
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("user", user);
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, properties));
+
+        assertEquals("bob", log.single().getActor());
+        assertNull(log.single().getSourceIp());
+    }
+
+    @Test
+    public void ignoresALoginEventWithoutAUser() {
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, new HashMap<String, Object>()));
+        loginHandler().handleEvent(new Event("org/jahia/usersgroups/login/OTHER", new HashMap<String, Object>()));
+
+        assertTrue(log.events().isEmpty());
+    }
+
+    @Test
+    public void recordsALogoutWithTheUserOfTheRequest() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("request", request("198.51.100.5"));
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGOUT, properties));
+
+        SecurityEvent event = log.single();
+        assertEquals("LOGOUT", event.getEventType());
+        assertEquals("alice", event.getActor());
+        assertEquals("198.51.100.5", event.getSourceIp());
+    }
+
+    // --- modules and configurations ---
+
+    private static BundleEvent bundleEvent(int type, boolean module) {
+        Bundle bundle = mock(Bundle.class);
+        when(bundle.getSymbolicName()).thenReturn("my-module");
+        when(bundle.getVersion()).thenReturn(Version.parseVersion("1.2.3"));
+        when(bundle.getBundleId()).thenReturn(42L);
+        Hashtable<String, String> headers = new Hashtable<>();
+        if (module) {
+            headers.put("Jahia-Module-Type", "module");
+        }
+        when(bundle.getHeaders()).thenReturn(headers);
+        return new BundleEvent(type, bundle);
+    }
+
+    private BundleCollector bundleCollector(boolean frameworkStarted) {
+        BundleCollector collector = new BundleCollector();
+        collector.setEventLog(log);
+        collector.setFrameworkStarted(() -> frameworkStarted);
+        return collector;
+    }
+
+    @Test
+    public void recordsAModuleThatStarts() {
+        bundleCollector(true).bundleChanged(bundleEvent(BundleEvent.STARTED, true));
+
+        SecurityEvent event = log.single();
+        assertEquals("MODULE_STARTED", event.getEventType());
+        assertEquals("module", event.getCategory());
+        assertEquals("osgi", event.getSource());
+        assertEquals("my-module", event.getTarget());
+        assertEquals("1.2.3", event.getDetail().get("version"));
+        assertEquals("42", event.getDetail().get("bundleId"));
+        assertEquals("true", event.getDetail().get("jahiaModule"));
+    }
+
+    @Test
+    public void namesEachChangeOfABundle() {
+        assertEquals("MODULE_INSTALLED", BundleCollector.eventTypeOf(BundleEvent.INSTALLED));
+        assertEquals("MODULE_STOPPED", BundleCollector.eventTypeOf(BundleEvent.STOPPED));
+        assertEquals("MODULE_UPDATED", BundleCollector.eventTypeOf(BundleEvent.UPDATED));
+        assertEquals("MODULE_UNINSTALLED", BundleCollector.eventTypeOf(BundleEvent.UNINSTALLED));
+        assertNull(BundleCollector.eventTypeOf(BundleEvent.RESOLVED));
+    }
+
+    @Test
+    public void ignoresTheBundlesThatStartWithTheServer() {
+        bundleCollector(false).bundleChanged(bundleEvent(BundleEvent.STARTED, true));
+        bundleCollector(true).bundleChanged(bundleEvent(BundleEvent.RESOLVED, false));
+
+        assertTrue(log.events().isEmpty());
+    }
+
+    @Test
+    public void listensToTheBundlesWhileItIsActive() {
+        BundleContext context = mock(BundleContext.class);
+        BundleCollector collector = bundleCollector(true);
+
+        collector.activate(context);
+        collector.deactivate();
+
+        verify(context).addBundleListener(collector);
+        verify(context).removeBundleListener(collector);
+    }
+
+    @Test
+    public void recordsAConfigurationThatChangesWithItsNameOnly() {
+        ConfigurationCollector collector = new ConfigurationCollector();
+        collector.setEventLog(log);
+        ConfigurationEvent updated = mock(ConfigurationEvent.class);
+        when(updated.getType()).thenReturn(ConfigurationEvent.CM_UPDATED);
+        when(updated.getPid()).thenReturn("org.jahia.modules.mail~1");
+        when(updated.getFactoryPid()).thenReturn("org.jahia.modules.mail");
+
+        collector.configurationEvent(updated);
+
+        SecurityEvent event = log.single();
+        assertEquals("OSGI_CONFIG_UPDATED", event.getEventType());
+        assertEquals("configuration", event.getCategory());
+        assertEquals("org.jahia.modules.mail~1", event.getTarget());
+        assertEquals("org.jahia.modules.mail", event.getDetail().get("factoryPid"));
+        assertEquals(1, event.getDetail().size());
+    }
+
+    @Test
+    public void recordsADeletedConfigurationAndIgnoresAChangeOfLocation() {
+        ConfigurationCollector collector = new ConfigurationCollector();
+        collector.setEventLog(log);
+        ConfigurationEvent deleted = mock(ConfigurationEvent.class);
+        when(deleted.getType()).thenReturn(ConfigurationEvent.CM_DELETED);
+        when(deleted.getPid()).thenReturn("a.pid");
+        ConfigurationEvent moved = mock(ConfigurationEvent.class);
+        when(moved.getType()).thenReturn(ConfigurationEvent.CM_LOCATION_CHANGED);
+
+        collector.configurationEvent(deleted);
+        collector.configurationEvent(moved);
+
+        assertEquals("OSGI_CONFIG_DELETED", log.single().getEventType());
+    }
+}
