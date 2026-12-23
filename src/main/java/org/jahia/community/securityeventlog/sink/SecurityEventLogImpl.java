@@ -141,8 +141,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     }
 
     private static SecurityEvent.Builder selfEvent(String eventType) {
-        return SecurityEvent.builder(eventType, EventNames.CATEGORY_AUDIT, EventNames.SOURCE_SELF)
-                .context(EventNames.CONTEXT_BACKGROUND);
+        // No context here: a start or a stop that a request causes keeps the user and the address of it.
+        return SecurityEvent.builder(eventType, EventNames.CATEGORY_AUDIT, EventNames.SOURCE_SELF);
     }
 
     private static String nodeName() {
