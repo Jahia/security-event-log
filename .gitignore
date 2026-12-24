@@ -7,7 +7,3 @@ target/
 .project
 .classpath
 .DS_Store
-# A checkout of the Jahia sources that another session keeps here.
-jahia-private/
-# A checkout of another module, which is the model of the Cypress harness.
-securitytxt/
