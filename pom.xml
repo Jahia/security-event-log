@@ -20,6 +20,13 @@
         its own events through an OSGi EventAdmin topic.
     </description>
 
+    <scm>
+        <connection>scm:git:git@github.com:Jahia/security-event-log.git</connection>
+        <developerConnection>scm:git:git@github.com:Jahia/security-event-log.git</developerConnection>
+        <url>https://github.com/Jahia/security-event-log</url>
+        <tag>HEAD</tag>
+    </scm>
+
     <properties>
         <jahia-module-type>system</jahia-module-type>
         <maven.compiler.source>11</maven.compiler.source>

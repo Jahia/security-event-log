@@ -1,0 +1,59 @@
+# Dependabot version updates for the Security Event Log module.
+# - maven:  the OSGi bundle.
+# - npm:    the Cypress test harness of tests/. The "npm" ecosystem also covers its Yarn lockfile.
+# - docker: the base image of the Cypress container.
+# See https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+version: 2
+updates:
+  - package-ecosystem: "maven"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      maven-dependencies:
+        patterns:
+          - "*"
+    # Jahia provides these libraries at run time (scope "provided"). Their versions must follow
+    # the Jahia that the module supports, not the latest release. A newer compile version makes
+    # bnd write an Import-Package range that Jahia does not export, and the bundle does not start.
+    ignore:
+      - dependency-name: "org.jahia.modules:*"
+      - dependency-name: "org.jahia.*"
+      - dependency-name: "org.osgi:*"
+      - dependency-name: "org.apache.karaf*"
+      - dependency-name: "org.slf4j:*"
+
+  - package-ecosystem: "npm"
+    directory: "/tests"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      npm-tests-dependencies:
+        patterns:
+          - "*"
+    # Only a run of the Docker suite can check a new major version of these tools.
+    ignore:
+      - dependency-name: "cypress"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@jahia/cypress"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "docker"
+    directory: "/tests"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
