@@ -149,6 +149,17 @@ public class ContextTest {
     }
 
     @Test
+    public void refusesATextWithAColonThatStartsWithADotBeforeAnyLookup() {
+        // The JDK takes a text that starts with a dot for a host name, and asks the resolver.
+        assertFalse(IpLiterals.looksLikeLiteral(".:a"));
+        assertFalse(IpLiterals.looksLikeLiteral(".1:2"));
+        assertNull(IpLiterals.parse(".:a"));
+        assertTrue(IpLiterals.looksLikeLiteral("::1"));
+        assertTrue(IpLiterals.looksLikeLiteral("2001:db8::1"));
+        assertTrue(IpLiterals.looksLikeLiteral("::ffff:192.0.2.1"));
+    }
+
+    @Test
     public void neverLooksUpATextThatIsNotAnAddress() {
         assertNull(IpLiterals.parse("999.1.1.1"));
         assertNull(IpLiterals.parse("1.2.3.256"));

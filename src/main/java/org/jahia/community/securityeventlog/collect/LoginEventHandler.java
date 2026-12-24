@@ -20,6 +20,9 @@ import java.util.function.Supplier;
 /**
  * Records the logins and the logouts that the Jahia core announces. The core sends both events on
  * the thread of the request, before the request ends.
+ * <p>
+ * Any bundle can post on the two topics, and nothing tells its event from an event of the core. The
+ * source "core" of a line therefore names the topic, and does not prove who posted the event.
  */
 @Component(service = EventHandler.class, immediate = true, property = {
         EventConstants.EVENT_TOPIC + "=" + LoginEventHandler.TOPIC_LOGIN,
@@ -67,13 +70,13 @@ public class LoginEventHandler implements EventHandler {
                 .site(jahiaUser.getRealm())
                 .detail("provider", jahiaUser.getProviderName())
                 .detail("via", origin == null ? null : origin.getClass().getSimpleName());
-        eventLog.record(builder.build());
+        eventLog.recordEvent(builder.build());
     }
 
     private void recordLogout(Event event) {
         Object request = event.getProperty("request");
         HttpServletRequest httpRequest = request instanceof HttpServletRequest ? (HttpServletRequest) request : null;
-        eventLog.record(newEvent(EVENT_LOGOUT, httpRequest).actor(userOf(httpRequest)).build());
+        eventLog.recordEvent(newEvent(EVENT_LOGOUT, httpRequest).actor(userOf(httpRequest)).build());
     }
 
     /**

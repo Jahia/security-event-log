@@ -5,7 +5,11 @@ import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.junit.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -87,6 +91,79 @@ public class JsonTest {
         }
         for (String key : new String[] {"token_name", "passed", "author", "keyboard", "sessionCount", "side"}) {
             assertFalse(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void refusesTheNamesOfOneTimeCodesRecoveryCodesAndKeysInEveryCase() {
+        for (String key : new String[] {"passcode", "passkey", "otp", "otpCode", "totpCode", "hotp", "recoveryCode",
+            "backupCode", "verificationCode", "securityCode", "oneTimeCode", "authCode", "pinCode", "signingKey",
+            "encryptionKey", "masterKey", "sharedKey", "secretKey", "authHeader", "samlResponse", "assertion",
+            "csrf", "xsrfValue", "signature", "pin", "userPin", "nonce", "clientNonce"}) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+            assertTrue(key, FieldCleaner.isSecretKey(snakeCase(key, '_')));
+            assertTrue(key, FieldCleaner.isSecretKey(snakeCase(key, '-')));
+            assertTrue(key, FieldCleaner.isSecretKey(snakeCase(key, '.')));
+            assertTrue(key, FieldCleaner.isSecretKey(snakeCase(key, '_').toUpperCase(java.util.Locale.ROOT)));
+        }
+    }
+
+    @Test
+    public void findsAShortSecretWordOnlyWhenItIsAWholeWordOfTheName() {
+        for (String key : new String[] {"OTP", "userOTP", "OTPValue", "otp2", "mfa.otp", "PIN", "pin_1", "NONCE"}) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+        // "notPublished" holds the letters of "otp", and "opinion" the letters of "pin".
+        for (String key : new String[] {"notPublished", "notPermitted", "footprint", "opinion", "spinner", "pinned",
+            "shipping", "nonCentral", "announce", "USERPIN"}) {
+            assertFalse(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void acceptsTheHarmlessNamesThatLookLikeTheNameOfAKey() {
+        for (String key : new String[] {"factor", "tokenName", "provider", "version", "properties", "keyword", "monkey",
+            "siteKey", "keyId", "method", "status", "member", "memberName", "entry", "aceType", "principalType",
+            "roles", "inherit", "locked", "via", "jcrSession", "count", "externalPermissions"}) {
+            assertFalse(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void refusesAHarmlessNameThatHoldsALongSecretWord() {
+        // The rule prefers to leave out a harmless field: the line names the field that it left out.
+        for (String key : new String[] {"tokenizer", "signatureAlgorithm", "assertionCount", "secretary"}) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    private static String snakeCase(String camelCase, char separator) {
+        return camelCase.replaceAll("([a-z])([A-Z])", "$1" + separator + "$2").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    @Test
+    public void replacesHalfOfACharacterThatHasNoOtherHalf() {
+        assertEquals("\"a\\ufffdb\"", encode("a\ud800b"));
+        assertEquals("\"a\\ufffdb\"", encode("a\udc00b"));
+        assertEquals("\"\\ufffd\\ufffd\"", encode("\udc00\ud800"));
+        assertEquals("\"\\ufffd\"", encode("\ud800"));
+        assertEquals("\"\\ufffd\\ud83d\\ude00\\ufffd\"", encode("\ud83d\ud83d\ude00\ude00"));
+    }
+
+    @Test
+    public void keepsTheTwoHalvesOfACharacterOutsideTheBasicPlane() {
+        assertEquals("\"\\ud83d\\ude00\"", encode("\ud83d\ude00"));
+    }
+
+    @Test
+    public void theReadmeListsEveryTextAndEveryWordOfTheRule() throws IOException {
+        String readme = Files.readString(Path.of("README.md"));
+
+        for (String text : FieldCleaner.SECRET_PARTS) {
+            assertTrue(text, Pattern.compile("(?m)(^|\\s)" + Pattern.quote(text) + "(\\s|$)").matcher(readme).find());
+        }
+        for (String word : FieldCleaner.SECRET_WORDS) {
+            assertTrue(word, readme.contains("`" + word + "`"));
         }
     }
 

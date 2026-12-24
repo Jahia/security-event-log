@@ -2,6 +2,7 @@ package org.jahia.community.securityeventlog.json;
 
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The rules for a value before it goes in a log line: a length limit that always shows what it cut,
@@ -14,11 +15,28 @@ public final class FieldCleaner {
     /** The longest name of a detail field. */
     public static final int MAX_KEY_LENGTH = 64;
 
-    /** A field whose name contains one of these words may hold a secret. */
-    private static final String[] SECRET_PARTS = {
-        "password", "passwd", "passphrase", "pwd", "secret", "credential", "authorization", "bearer", "jwt",
-        "cookie", "jsessionid", "sessionid", "apikey", "accesskey", "privatekey", "digest", "token"
-    };
+    /**
+     * A field whose name contains one of these texts may hold a secret. The name is compared in lower
+     * case and without its '_', '-' and '.' characters, so "recovery_code" contains "recoverycode".
+     * Each text is long enough to be rare inside a harmless name.
+     */
+    static final Set<String> SECRET_PARTS = Set.of(
+            // passwords and other things that a user knows
+            "password", "passwd", "passphrase", "passcode", "passkey", "pwd", "pincode", "secret", "credential",
+            // codes that a user receives or keeps
+            "recoverycode", "backupcode", "verificationcode", "securitycode", "onetimecode", "authcode",
+            // what a request carries to prove who sends it
+            "authorization", "authheader", "bearer", "jwt", "token", "cookie", "jsessionid", "sessionid",
+            "samlresponse", "assertion", "csrf", "xsrf", "signature", "digest",
+            // keys
+            "apikey", "accesskey", "privatekey", "signingkey", "encryptionkey", "masterkey", "sharedkey");
+    /**
+     * Short words that mean a secret when they are a whole word of the name, as in "otpCode", "user_pin"
+     * or "OTP". Inside a longer word they mean nothing: "notPublished" holds "otp", and "opinion" holds "pin".
+     */
+    static final Set<String> SECRET_WORDS = Set.of("otp", "totp", "hotp", "pin", "nonce");
+    /** Where a name is cut in words: at each character that is not a letter, and where the case changes. */
+    private static final Pattern WORD_BOUNDARY = Pattern.compile("[^A-Za-z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])");
     /** Short words that mean a secret only when they are the whole name. */
     private static final Set<String> SECRET_NAMES = Set.of("pass", "sid", "session", "auth", "key");
     /** Names that contain a word of {@link #SECRET_PARTS} and never hold a secret. */
@@ -67,8 +85,12 @@ public final class FieldCleaner {
         if (SECRET_NAMES.contains(name)) {
             return true;
         }
-        for (String part : SECRET_PARTS) {
-            if (name.contains(part)) {
+        return SECRET_PARTS.stream().anyMatch(name::contains) || hasSecretWord(key);
+    }
+
+    private static boolean hasSecretWord(String key) {
+        for (String word : WORD_BOUNDARY.split(key)) {
+            if (SECRET_WORDS.contains(word.toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }
