@@ -1,8 +1,21 @@
 # Builds the module on each merge to main, and uploads its CycloneDX SBOM to OWASP
 # Dependency-Track, as the Jahia standard for third-party libraries states.
 #
-# Each action is pinned to a commit, because the jobs give secrets to the actions: a tag can move
-# to other code, and a commit cannot. The comment gives the version, and Dependabot updates both.
+# The jobs give secrets to the actions. Each action that this file calls is therefore pinned to a
+# commit: a tag can move to other code, and a commit cannot. The comment after a commit gives the
+# version, and Dependabot updates both.
+#
+# The pins do not protect the whole chain. Three parts still follow a tag that its owner can move.
+# Whoever can move one of these tags can read the secrets of the job. This risk is accepted:
+# - The pinned `build` action of jahia/jahia-modules-action calls `build-step-mvn@v2` and
+#   `build-step-javascript@v2` of the same repository. It gives the Nexus user name and password
+#   to `build-step-mvn`. Only a change in jahia/jahia-modules-action can pin these calls.
+# - The image `ghcr.io/jahia/jahia-docker-mvn-cache` of the build job is a cache that Jahia builds
+#   again under the same tag. The steps of the build job run in it, with the Nexus secrets.
+# - The image `cyclonedx/cyclonedx-cli` of the sbom job has a version tag and no digest. The steps
+#   of the sbom job run in it, with the API key of Dependency-Track.
+# To reduce the risk, pin each image by digest (`image: <name>@sha256:<digest>`), and pin the
+# nested calls in jahia/jahia-modules-action.
 name: On merge to main
 
 on:
