@@ -31,7 +31,7 @@ public class ConfigurationCollector implements SynchronousConfigurationListener 
         if (eventType == null) {
             return;
         }
-        eventLog.record(SecurityEvent.builder(eventType, EventNames.CATEGORY_CONFIGURATION, EventNames.SOURCE_OSGI)
+        eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_CONFIGURATION, EventNames.SOURCE_OSGI)
                 .target(event.getPid())
                 .detail("factoryPid", event.getFactoryPid())
                 .build());

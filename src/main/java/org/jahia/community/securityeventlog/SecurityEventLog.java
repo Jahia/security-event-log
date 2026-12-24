@@ -11,7 +11,7 @@ public interface SecurityEventLog {
      *
      * @param event the event; a null event is ignored
      */
-    void record(SecurityEvent event);
+    void recordEvent(SecurityEvent event);
 
     /** @return the settings in force; never null */
     Settings settings();
