@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
@@ -17,6 +20,26 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class JsonTest {
+
+    /** The names that the first security review found in a log line, each with its value. */
+    private static final String[] LEAKED_IN_REVIEW_1 = {"samlResponse", "signature", "otpCode", "csrf", "otp", "encryptionKey",
+        "nonce", "verificationCode", "authHeader", "pin", "recoveryCode", "signingKey", "totpCode", "passcode"};
+    /** The names that the second security review found in a log line, each with its value. */
+    private static final String[] LEAKED_IN_REVIEW_2 = {"userPass", "newPass", "oldPass", "user_pass", "adminPass", "otpcode",
+        "OTPcode", "userotp", "smsotp", "mfaCode", "smsCode", "loginCode", "resetCode", "activationCode", "scratchCode",
+        "sessionKey", "sshKey", "hmacKey", "clientKey", "aesKey", "userSid", "sessid", "PHPSESSID", "OTPs", "otps", "userpin",
+        "totpSeed", "recoveryCodes", "authKey"};
+    /** Names of two words that are a text of the rule: the rule finds them also with no separator and in one case. */
+    private static final String[] COMPOUND_SECRETS = {"userPass", "newPass", "oldPass", "adminPass", "userPin", "otpCode",
+        "userOtp", "smsOtp", "mfaCode", "smsCode", "loginCode", "resetCode", "activationCode", "confirmationCode",
+        "scratchCode", "sessionKey", "sshKey", "hmacKey", "clientKey", "aesKey", "authKey", "sessId"};
+    /** Harmless names that the reviews and the events of the module itself require the rule to keep. */
+    private static final String[] MUST_STAY_ALLOWED = {"statusCode", "errorCode", "countryCode", "siteKey", "factor", "bypass",
+        "compass", "notPublished", "notPermitted", "tokenName", "provider", "version", "properties", "sessionRef",
+        "sessionCount", "jcrSession", "keyId", "keyword", "keyboard", "monkey", "passed", "author", "side", "inside",
+        "footprint", "opinion", "spinner", "pinned", "shipping", "nonCentral", "announce", "method", "status", "member",
+        "memberName", "entry", "aceType", "principalType", "roles", "inherit", "locked", "via", "count", "reason", "node",
+        "externalPermissions"};
 
     private static String encode(String value) {
         StringBuilder out = new StringBuilder();
@@ -115,9 +138,59 @@ public class JsonTest {
         }
         // "notPublished" holds the letters of "otp", and "opinion" the letters of "pin".
         for (String key : new String[] {"notPublished", "notPermitted", "footprint", "opinion", "spinner", "pinned",
-            "shipping", "nonCentral", "announce", "USERPIN"}) {
+            "shipping", "nonCentral", "announce", "MYPIN"}) {
             assertFalse(key, FieldCleaner.isSecretKey(key));
         }
+    }
+
+    @Test
+    public void refusesEveryNameThatASecurityReviewFoundInALogLine() {
+        for (String key : LEAKED_IN_REVIEW_1) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+        for (String key : LEAKED_IN_REVIEW_2) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void refusesACompoundNameOfASecretInEveryCaseAndWithNoSeparator() {
+        for (String key : COMPOUND_SECRETS) {
+            for (String variant : variantsOf(key)) {
+                assertTrue(variant, FieldCleaner.isSecretKey(variant));
+            }
+        }
+    }
+
+    @Test
+    public void refusesAShortWordForAPasswordOrAnIdentifierOfSessionAsOneWordOfTheName() {
+        for (String key : new String[] {"pass", "PASS", "userPass", "user_pass", "pass-1", "sid", "userSid", "user.sid",
+            "SID", "otps", "OTPs", "userOtps", "pw", "userPw", "user_pw", "cvv", "cardCvv"}) {
+            assertTrue(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    @Test
+    public void keepsEveryNameThatMustStayAllowedInEveryCaseAndWithNoSeparator() {
+        for (String key : MUST_STAY_ALLOWED) {
+            for (String variant : variantsOf(key)) {
+                assertFalse(variant, FieldCleaner.isSecretKey(variant));
+            }
+        }
+    }
+
+    @Test
+    public void keepsANameThatMeansASecretOnlyInSomeModules() {
+        // The README names them: a list of names is never complete, and the producer answers for its values.
+        for (String key : new String[] {"code", "seed", "ticket", "resetLink", "licenseKey", "deviceKey"}) {
+            assertFalse(key, FieldCleaner.isSecretKey(key));
+        }
+    }
+
+    /** @return the name as it is, with '_', '-' and '.' between its words, in capital letters, and in small letters with no separator */
+    private static String[] variantsOf(String camelCase) {
+        return new String[] {camelCase, snakeCase(camelCase, '_'), snakeCase(camelCase, '-'), snakeCase(camelCase, '.'),
+            snakeCase(camelCase, '_').toUpperCase(java.util.Locale.ROOT), camelCase.toLowerCase(java.util.Locale.ROOT)};
     }
 
     @Test
@@ -155,16 +228,33 @@ public class JsonTest {
         assertEquals("\"\\ud83d\\ude00\"", encode("\ud83d\ude00"));
     }
 
+    /** @return the part of the README between two texts */
+    private static String between(String readme, String start, String end) {
+        int from = readme.indexOf(start) + start.length();
+        return readme.substring(from, readme.indexOf(end, from));
+    }
+
+    private static Set<String> allMatches(String text, String regex) {
+        Set<String> found = new TreeSet<>();
+        Matcher matcher = Pattern.compile(regex).matcher(text);
+        while (matcher.find()) {
+            found.add(matcher.group(1));
+        }
+        return found;
+    }
+
     @Test
     public void theReadmeListsEveryTextAndEveryWordOfTheRule() throws IOException {
         String readme = Files.readString(Path.of("README.md"));
 
-        for (String text : FieldCleaner.SECRET_PARTS) {
-            assertTrue(text, Pattern.compile("(?m)(^|\\s)" + Pattern.quote(text) + "(\\s|$)").matcher(readme).find());
-        }
-        for (String word : FieldCleaner.SECRET_WORDS) {
-            assertTrue(word, readme.contains("`" + word + "`"));
-        }
+        Set<String> texts = allMatches(between(readme, "List 1 contains texts:\n\n```text", "```"), "([a-z]+)");
+        Set<String> words = allMatches(between(readme, "List 2 contains the words", "\n\n"), "`([a-z]+)`");
+        Set<String> names = allMatches(between(readme, "List 3 contains the whole names", "\n\n"), "`([a-z]+)`");
+
+        // The lists of the README are the lists of the code: no entry is missing, and none is added.
+        assertEquals(new TreeSet<>(FieldCleaner.SECRET_PARTS), texts);
+        assertEquals(new TreeSet<>(FieldCleaner.SECRET_WORDS), words);
+        assertEquals(new TreeSet<>(FieldCleaner.SECRET_NAMES), names);
     }
 
     @Test

@@ -201,38 +201,65 @@ of the login form.
 ### Names of secrets
 
 The module reads only the name of a property of another module to decide if the value can be a
-secret. The module ignores the case of the letters. It drops the property in each of these three
-cases. In case 1 and in case 3, the module also ignores the characters `_`, `-` and `.` of the
-name, so `recovery_code` contains `recoverycode`.
+secret. The rule has two steps:
 
-Case 1: the name contains one of these texts.
+1. The module cuts the name in words. A word ends at each character that is not a letter, and
+   where a capital letter follows a small letter.
+2. The module drops the property in each of these three cases:
+   - The name contains a text of list 1.
+   - One word of the name is in list 2, or the whole name is in list 2.
+   - The whole name is in list 3.
+
+The module ignores the case of the letters. For list 1 and for the whole name, the module also
+ignores the characters `_`, `-` and `.`. The name `recovery_code` therefore contains
+`recoverycode`.
+
+List 1 contains texts:
 
 ```text
-password      passwd            passphrase     passcode       passkey
-pwd           pincode           secret         credential     recoverycode
-backupcode    verificationcode  securitycode   onetimecode    authcode
-authorization authheader        bearer         jwt            token
-cookie        jsessionid        sessionid      samlresponse   assertion
-csrf          xsrf              signature      digest         apikey
-accesskey     privatekey        signingkey     encryptionkey  masterkey
-sharedkey
+password       passwd            passphrase      passcode          passkey
+pwd            pincode           secret          credential        userpass
+newpass        oldpass           adminpass       userpin           recoverycode
+backupcode     verificationcode  securitycode    onetimecode       authcode
+otpcode        userotp           smsotp          mfacode           smscode
+logincode      resetcode         activationcode  confirmationcode  scratchcode
+authorization  authheader        bearer          jwt               token
+cookie         jsessionid        sessionid       sessid            samlresponse
+assertion      csrf              xsrf            signature         digest
+apikey         accesskey         privatekey      signingkey        encryptionkey
+masterkey      sharedkey         sessionkey      sshkey            hmackey
+clientkey      aeskey            authkey
 ```
 
-Case 2: one word of the name is `otp`, `totp`, `hotp`, `pin` or `nonce`.
+List 2 contains the words `otp`, `otps`, `totp`, `hotp`, `pin`, `nonce`, `pass`, `pw`, `sid` and
+`cvv`.
 
-Case 3: the whole name is a short word that means a secret only when it is alone. Examples are
-`pass`, `sid`, `session`, `auth` and `key`.
+List 3 contains the whole names `session`, `auth` and `key`.
 
-A word of a name starts at a capital letter that follows a small letter, and after each character
-that is not a letter. The module therefore drops `otpCode`, `user_pin` and `OTP`. It keeps
-`notPublished` and `opinion`, although they contain the letters of `otp` and of `pin`. A name in
-capital letters with no separator, such as `USERPIN`, is one word, and the module keeps it.
+These examples show the effect of the words:
+
+- The module drops `otpCode`, `user_pin`, `OTP`, `userPass` and `new-pass`. The words `otp`, `pin`
+  and `pass` are words of these names.
+- The module keeps `notPublished`, `opinion`, `bypass` and `compass`. These names contain the
+  letters of `otp`, of `pin` and of `pass`, but not as a word.
+- The module drops `userpass`, `otpcode` and `SESSIONKEY`. Each of these names is one word, and
+  list 1 contains the texts `userpass`, `otpcode` and `sessionkey`.
+- The module keeps a name of one word that no list contains, such as `MYPIN`.
+- Capital letters that come before a capital letter and a small letter are a word. The name
+  `OTPValue` has the words `OTP` and `Value`.
 
 The module prefers to drop a harmless property rather than to write a secret:
 
 - It drops `tokenizer` and `signatureAlgorithm`, because they contain `token` and `signature`.
-- It keeps `keyword`, `monkey` and `siteKey`, because `key` counts only as a whole name.
+- It keeps `keyword`, `monkey`, `siteKey` and `sessionRef`, because `key` and `session` count only
+  as a whole name.
+- It keeps `statusCode`, `errorCode` and `countryCode`, because no list contains `code`.
 - It keeps `tokenName`, which is a field of its own events.
+
+A list of names can never be complete. The module keeps a name that means a secret only in some
+modules. Examples are `code`, `seed`, `ticket`, `resetLink`, `licenseKey` and `deviceKey`. The
+module that posts an event is responsible for its properties: it must not post a secret, under any
+name.
 
 The field `detail.ignoredProperties` lists each property that the module dropped. If the module
 drops a property that you need, give the property another name. The class `FieldCleaner` holds the
@@ -376,8 +403,11 @@ that the module could not link to an HTTP request: examine it.
   counts them. The module records an `AUDIT_EVENTS_LOST` event as soon as the writer thread is
   free. While events still wait in the queue, the module records at most one such event every
   5 seconds. The count includes an event that the module cannot write as a line. A Java error can
-  stop the write of one line. The module then counts the line and writes the error in the log of
-  Jahia. The writer thread continues with the next line.
+  stop the write of one line, or the wait for the next line. The module then counts the line that
+  it did not write and writes the error in the log of Jahia. The writer thread waits 200
+  milliseconds and continues. If the writer thread ends while the log is active, the module writes
+  an error in the log of Jahia. From then on, it counts each event as lost, until the module
+  starts again.
 - **Session expiry.** The module records a `LOGOUT` event only when a user uses the logout URL. A
   session that expires produces no event.
 - **Login events.** The `LOGIN_SUCCESS` and `LOGOUT` events depend on the Jahia properties
@@ -399,7 +429,7 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`. They are 186 tests, and JaCoCo reports a line coverage of 96 %.
+The unit tests run with `mvn test`. They are 198 tests, and JaCoCo reports a line coverage of 96 %.
 
 The folder `tests` contains an end-to-end suite of 23 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
