@@ -12,7 +12,7 @@ COPY --chown=jahians:jahians package.json yarn.lock /home/jahians/
 RUN mkdir -p /home/jahians/run-artifacts /home/jahians/results /home/jahians/cypress/plugins
 
 #CI=true reduces the verbosity of the installation logs
-RUN CI=true yarn install
+RUN CI=true yarn install --frozen-lockfile
 
 COPY --chown=jahians:jahians . /home/jahians
 

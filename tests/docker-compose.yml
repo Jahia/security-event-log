@@ -4,8 +4,10 @@ services:
         container_name: jahia
         ports:
             # Another program often has port 8080: set JAHIA_PORT in .env to use another one.
-            - '${JAHIA_PORT:-8080}:8080'
-            - '${JAHIA_DEBUG_PORT:-8000}:8000'
+            # Only this machine can reach the two ports: the Java debugger of port 8000 asks for no
+            # password, and the account of root is a test account.
+            - '127.0.0.1:${JAHIA_PORT:-8080}:8080'
+            - '127.0.0.1:${JAHIA_DEBUG_PORT:-8000}:8000'
         environment:
             - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
             - JAHIA_LICENSE=${JAHIA_LICENSE}
