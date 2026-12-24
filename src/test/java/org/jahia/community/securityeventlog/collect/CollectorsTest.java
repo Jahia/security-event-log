@@ -130,6 +130,53 @@ public class CollectorsTest {
     }
 
     @Test
+    public void keepsItsOwnTimeOfReceptionWhenAProducerSendsOne() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("timestamp", "2020-01-01T00:00:00Z");
+        properties.put("receivedAt", "2020-01-01T00:00:01.000Z");
+        properties.put("ignoredProperties", "nothing");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+        SecurityEvent event = log.single();
+        String receivedAt = event.getDetail().get(ExternalEventHandler.DETAIL_RECEIVED_AT);
+        assertTrue(receivedAt, Instant.parse(receivedAt).isAfter(Instant.parse("2026-01-01T00:00:00Z")));
+        String ignored = event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED);
+        assertTrue(ignored, ignored.contains("receivedAt") && ignored.contains("ignoredProperties"));
+        assertFalse(ignored, ignored.contains("nothing"));
+    }
+
+    @Test
+    public void refusesATimeOfAProducerThatNoLogLineCanHold() {
+        for (String extreme : new String[] {"+1000000000-12-31T23:59:59Z", "+10000-01-01T00:00:00Z", "1969-12-31T23:59:59Z",
+            "-0044-03-15T00:00:00Z"}) {
+            log.events().clear();
+            Map<String, Object> properties = new HashMap<>();
+            properties.put("timestamp", extreme);
+
+            externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+            SecurityEvent event = log.single();
+            assertNull(extreme, event.getTimestamp());
+            assertEquals(extreme, "timestamp", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+            assertFalse(extreme, event.getDetail().containsKey(ExternalEventHandler.DETAIL_RECEIVED_AT));
+        }
+    }
+
+    @Test
+    public void acceptsTheFirstAndTheLastTimeThatALogLineCanHold() {
+        for (String limit : new String[] {"1970-01-01T00:00:00Z", "9999-12-31T23:59:59.999Z"}) {
+            log.events().clear();
+            Map<String, Object> properties = new HashMap<>();
+            properties.put("timestamp", limit);
+
+            externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+            assertEquals(Instant.parse(limit), log.single().getTimestamp());
+        }
+    }
+
+    @Test
     public void neverTurnsAnObjectPropertyIntoText() {
         Map<String, Object> properties = new HashMap<>();
         properties.put("request", request("203.0.113.9"));
@@ -144,7 +191,8 @@ public class CollectorsTest {
         assertNull(event.getActor());
         assertNull(event.getTimestamp());
         assertEquals(Outcome.SUCCESS, event.getOutcome());
-        assertEquals("request", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+        // A time that is not used is named too: the line then has the time of its arrival.
+        assertEquals("timestamp,request", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
         assertEquals(1, event.getDetail().size());
     }
 

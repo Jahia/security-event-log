@@ -233,6 +233,86 @@ public class JcrEventMapperTest {
         assertEquals("active", updated.getDetail().get("properties"));
     }
 
+    private static final String EDITOR = "/roles/editor";
+    private static final String EXTERNAL = "jnt:externalPermissions";
+
+    @Test
+    public void reportsNewExternalPermissionsAsAnUpdateOfTheirRole() {
+        String scope = EDITOR + "/currentSite-access";
+
+        SecurityEvent event = single(added(scope, EXTERNAL), property(scope + "/j:permissionNames", EXTERNAL),
+                property(scope + "/j:path", EXTERNAL));
+
+        assertEquals("ROLE_UPDATED", event.getEventType());
+        assertEquals("access-control", event.getCategory());
+        assertEquals("editor", event.getTarget());
+        assertEquals(EDITOR, event.getPath());
+        assertEquals("currentSite-access", event.getDetail().get("externalPermissions"));
+        assertFalse(event.getDetail().containsKey("properties"));
+    }
+
+    @Test
+    public void reportsChangedAndRemovedExternalPermissionsAsAnUpdateOfTheirRole() {
+        String scope = EDITOR + "/currentSite-access";
+
+        SecurityEvent changed = single(property(scope + "/j:permissionNames", EXTERNAL));
+        SecurityEvent removed = single(removed(scope, EXTERNAL));
+
+        assertEquals("ROLE_UPDATED", changed.getEventType());
+        assertEquals("editor", changed.getTarget());
+        assertEquals("currentSite-access", changed.getDetail().get("externalPermissions"));
+        assertEquals("ROLE_UPDATED", removed.getEventType());
+        assertEquals(EDITOR, removed.getPath());
+        assertEquals("currentSite-access", removed.getDetail().get("externalPermissions"));
+    }
+
+    @Test
+    public void reportsNoRoleUpdateForATechnicalPropertyOfExternalPermissions() {
+        String scope = EDITOR + "/currentSite-access";
+
+        List<SecurityEvent> technicalOnly = map(property(scope + "/jcr:lastModified", EXTERNAL),
+                property(scope + "/jcr:lastModifiedBy", EXTERNAL));
+        SecurityEvent withARealChange = single(property(scope + "/jcr:lastModified", EXTERNAL),
+                property(scope + "/j:permissionNames", EXTERNAL));
+
+        assertTrue(technicalOnly.toString(), technicalOnly.isEmpty());
+        assertEquals("ROLE_UPDATED", withARealChange.getEventType());
+        assertEquals("currentSite-access", withARealChange.getDetail().get("externalPermissions"));
+    }
+
+    @Test
+    public void reportsOneUpdateForARoleAndItsExternalPermissionsInOneSave() {
+        SecurityEvent event = single(property(EDITOR + "/currentSite-access/j:permissionNames", EXTERNAL),
+                property(EDITOR + "/j:permissionNames", "jnt:role"),
+                added(EDITOR + "/jcr:system-access", EXTERNAL));
+
+        assertEquals("ROLE_UPDATED", event.getEventType());
+        assertEquals("j:permissionNames", event.getDetail().get("properties"));
+        assertEquals("currentSite-access,jcr:system-access", event.getDetail().get("externalPermissions"));
+    }
+
+    @Test
+    public void reportsOneEventForARoleThatIsCreatedOrDeletedWithItsExternalPermissions() {
+        String scope = EDITOR + "/currentSite-access";
+
+        SecurityEvent created = single(added(EDITOR, "jnt:role"), added(scope, EXTERNAL),
+                property(scope + "/j:permissionNames", EXTERNAL));
+        SecurityEvent deleted = single(removed(scope, EXTERNAL), removed(EDITOR, "jnt:role"));
+
+        assertEquals("ROLE_CREATED", created.getEventType());
+        assertTrue(created.getDetail().isEmpty());
+        assertEquals("ROLE_DELETED", deleted.getEventType());
+        assertTrue(deleted.getDetail().isEmpty());
+    }
+
+    @Test
+    public void reportsTheExternalPermissionsOfASubRoleOnThatSubRole() {
+        SecurityEvent event = single(property(EDITOR + "/reviewer/currentSite-access/j:permissionNames", EXTERNAL));
+
+        assertEquals("reviewer", event.getTarget());
+        assertEquals(EDITOR + "/reviewer", event.getPath());
+    }
+
     @Test
     public void keepsTheOrderOfTheNodesOfASave() {
         List<SecurityEvent> events = map(added("/groups/a", "jnt:group"), added(BOB, "jnt:user"), property("/groups/a/x", "jnt:group"));

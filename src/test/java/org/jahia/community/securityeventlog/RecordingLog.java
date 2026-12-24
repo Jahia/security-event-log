@@ -13,7 +13,7 @@ public final class RecordingLog implements SecurityEventLog {
     private Settings settings = Settings.parse(null);
 
     @Override
-    public void record(SecurityEvent event) {
+    public void recordEvent(SecurityEvent event) {
         events.add(event);
     }
 

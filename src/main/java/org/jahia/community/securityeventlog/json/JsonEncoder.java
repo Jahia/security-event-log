@@ -3,11 +3,14 @@ package org.jahia.community.securityeventlog.json;
 /**
  * Writes text as a JSON string that holds printable ASCII only. Every other character becomes a
  * <code>\\uXXXX</code> escape, so a value can never end a line or add a field, whatever reads the log.
+ * Text that is not valid UTF-16 still gives a line that every JSON parser accepts.
  */
 public final class JsonEncoder {
 
     private static final int FIRST_PRINTABLE = 0x20;
     private static final int LAST_PRINTABLE = 0x7E;
+    /** Written for half of a character that has no other half: a strict JSON parser refuses such a half. */
+    private static final char REPLACEMENT = '\uFFFD';
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     private JsonEncoder() {
@@ -23,9 +26,18 @@ public final class JsonEncoder {
     public static void appendString(StringBuilder out, String value) {
         out.append('"');
         for (int i = 0; i < value.length(); i++) {
-            appendChar(out, value.charAt(i));
+            appendChar(out, isLoneSurrogate(value, i) ? REPLACEMENT : value.charAt(i));
         }
         out.append('"');
+    }
+
+    /** @return true for one half of a character outside the basic plane when the other half is not next to it */
+    private static boolean isLoneSurrogate(String value, int index) {
+        char c = value.charAt(index);
+        if (Character.isHighSurrogate(c)) {
+            return index + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(index + 1));
+        }
+        return Character.isLowSurrogate(c) && (index == 0 || !Character.isHighSurrogate(value.charAt(index - 1)));
     }
 
     private static void appendChar(StringBuilder out, char c) {

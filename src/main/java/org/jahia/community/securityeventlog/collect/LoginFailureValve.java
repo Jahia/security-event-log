@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Records the logins that fail. The Jahia core sends no event for them, so this valve sits first in
@@ -42,7 +43,8 @@ public final class LoginFailureValve extends BaseAuthValve {
     private static final String AUTHORIZATION = "Authorization";
     private static final String METHOD_FORM = "form";
     private static final String METHOD_OTHER = "other";
-    private static final int MAX_SCHEME_LENGTH = 16;
+    /** The schemes that the log names. The first word of another header can be a part of a credential. */
+    private static final Set<String> KNOWN_SCHEMES = Set.of("basic", "bearer", "digest", "negotiate", "ntlm", "apitoken");
 
     private Pipeline authPipeline;
     private SecurityEventLog eventLog;
@@ -90,10 +92,10 @@ public final class LoginFailureValve extends BaseAuthValve {
             Object result = request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT);
             if (result instanceof String) {
                 if (!LoginEngineAuthValveImpl.OK.equals(result)) {
-                    record(request, METHOD_FORM, (String) result, request.getParameter("username"));
+                    recordLoginFailure(request, METHOD_FORM, (String) result, request.getParameter("username"));
                 }
             } else if (request.getHeader(AUTHORIZATION) != null && isGuest(authContext)) {
-                record(request, schemeOf(request.getHeader(AUTHORIZATION)), REASON_CREDENTIALS_REJECTED, null);
+                recordLoginFailure(request, schemeOf(request.getHeader(AUTHORIZATION)), REASON_CREDENTIALS_REJECTED, null);
             }
         } catch (RuntimeException e) {
             // The log must never break an authentication.
@@ -101,7 +103,7 @@ public final class LoginFailureValve extends BaseAuthValve {
         }
     }
 
-    private void record(HttpServletRequest request, String method, String reason, String claimedUser) {
+    private void recordLoginFailure(HttpServletRequest request, String method, String reason, String claimedUser) {
         SecurityEvent.Builder event = SecurityEvent.builder(EVENT_LOGIN_FAILURE, EventNames.CATEGORY_AUTHENTICATION, EventNames.SOURCE_VALVE)
                 .outcome(Outcome.FAILURE)
                 .reason(reason)
@@ -112,7 +114,7 @@ public final class LoginFailureValve extends BaseAuthValve {
             // The name is what the client sent: nothing proves that the account exists.
             event.target(FieldCleaner.limit(claimedUser, MAX_NAME_LENGTH));
         }
-        eventLog.record(event.build());
+        eventLog.recordEvent(event.build());
         request.setAttribute(ATTR_RECORDED, Boolean.TRUE);
     }
 
@@ -120,15 +122,18 @@ public final class LoginFailureValve extends BaseAuthValve {
         return authContext.getSessionFactory() == null || CurrentUser.nameOf(authContext.getSessionFactory().getCurrentUser()) == null;
     }
 
-    /** The name of the scheme of the header, such as basic or bearer. The credential is never read. */
+    /**
+     * @return the name of the scheme of the header when it is one of {@link #KNOWN_SCHEMES}, else
+     *         "other": no other part of the header ever goes to the log
+     */
     static String schemeOf(String header) {
         String trimmed = header.trim();
         int space = trimmed.indexOf(' ');
-        String scheme = (space < 0 ? trimmed : trimmed.substring(0, space)).toLowerCase(Locale.ROOT);
-        if (space < 0 || scheme.isEmpty() || scheme.length() > MAX_SCHEME_LENGTH || !scheme.chars().allMatch(c -> c >= 'a' && c <= 'z')) {
+        if (space < 0) {
             return METHOD_OTHER;
         }
-        return scheme;
+        String scheme = trimmed.substring(0, space).toLowerCase(Locale.ROOT);
+        return KNOWN_SCHEMES.contains(scheme) ? scheme : METHOD_OTHER;
     }
 
     @Override

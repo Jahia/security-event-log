@@ -61,7 +61,7 @@ public class BundleCollector implements SynchronousBundleListener {
         }
         Bundle bundle = event.getBundle();
         boolean module = bundle.getHeaders().get("Jahia-Module-Type") != null;
-        eventLog.record(SecurityEvent.builder(eventType, EventNames.CATEGORY_MODULE, EventNames.SOURCE_OSGI)
+        eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_MODULE, EventNames.SOURCE_OSGI)
                 .target(bundle.getSymbolicName())
                 .detail("version", String.valueOf(bundle.getVersion()))
                 .detail("bundleId", Long.toString(bundle.getBundleId()))

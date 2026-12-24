@@ -1,0 +1,59 @@
+# Builds the module on each merge to main, and uploads its CycloneDX SBOM to OWASP
+# Dependency-Track, as the Jahia standard for third-party libraries states.
+#
+# The jobs give secrets to the actions. Each action that this file calls is therefore pinned to a
+# commit: a tag can move to other code, and a commit cannot. The comment after a commit gives the
+# version, and Dependabot updates both.
+#
+# The pins do not protect the whole chain. Three parts still follow a tag that its owner can move.
+# Whoever can move one of these tags can read the secrets of the job. This risk is accepted:
+# - The pinned `build` action of jahia/jahia-modules-action calls `build-step-mvn@v2` and
+#   `build-step-javascript@v2` of the same repository. It gives the Nexus user name and password
+#   to `build-step-mvn`. Only a change in jahia/jahia-modules-action can pin these calls.
+# - The image `ghcr.io/jahia/jahia-docker-mvn-cache` of the build job is a cache that Jahia builds
+#   again under the same tag. The steps of the build job run in it, with the Nexus secrets.
+# - The image `cyclonedx/cyclonedx-cli` of the sbom job has a version tag and no digest. The steps
+#   of the sbom job run in it, with the API key of Dependency-Track.
+# To reduce the risk, pin each image by digest (`image: <name>@sha256:<digest>`), and pin the
+# nested calls in jahia/jahia-modules-action.
+name: On merge to main
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'main'
+    tags-ignore:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build module
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/jahia/jahia-docker-mvn-cache:11-jdk-noble-mvn-loaded
+      credentials:
+        username: ${{ secrets.GH_PACKAGES_USERNAME }}
+        password: ${{ secrets.GH_PACKAGES_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jahia/jahia-modules-action/build@48fba59c7d8d76f23c252c8b7094276128cf0a2b # v2.119.7
+        with:
+          nexus_username: ${{ secrets.NEXUS_USERNAME }}
+          nexus_password: ${{ secrets.NEXUS_PASSWORD }}
+
+  sbom:
+    name: SBOM processing
+    needs: build
+    runs-on: ubuntu-latest
+    container:
+      image: cyclonedx/cyclonedx-cli:0.24.2
+    steps:
+      - uses: jahia/jahia-modules-action/sbom-processing@48fba59c7d8d76f23c252c8b7094276128cf0a2b # v2.119.7
+        with:
+          dependencytrack_hostname: ${{ vars.DEPENDENCYTRACK_HOSTNAME }}
+          dependencytrack_apikey: ${{ secrets.DEPENDENCYTRACK_APIKEY }}
+          sbom_artifacts: 'build-artifacts'

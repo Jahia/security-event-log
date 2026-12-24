@@ -40,10 +40,16 @@ public class ExternalEventHandler implements EventHandler {
     static final String OWN_TYPE_PREFIX = "AUDIT_";
 
     private static final String PROP_SESSION_REF = "sessionRef";
+    private static final String PROP_TIMESTAMP = "timestamp";
+    /** The detail fields that the module writes itself: a producer cannot give them. */
+    private static final Set<String> OWN_DETAIL_FIELDS = Set.of(DETAIL_IGNORED, DETAIL_RECEIVED_AT);
+    /** The first and the last time that a line can hold with a year of four digits. */
+    private static final Instant MIN_TIMESTAMP = Instant.EPOCH;
+    private static final Instant MAX_TIMESTAMP = Instant.parse("9999-12-31T23:59:59.999999999Z");
     private static final Pattern SHA_256_HEX = Pattern.compile("[0-9a-f]{64}");
 
     private static final Set<String> RESERVED = Set.of("actor", "effectiveUser", "target", "site", "path", "sourceIp",
-            "outcome", "reason", "sessionRef", "timestamp", "category");
+            "outcome", "reason", PROP_SESSION_REF, PROP_TIMESTAMP, "category");
     private static final String FRAMEWORK_PREFIX_EVENT = "event.";
     private static final String FRAMEWORK_PREFIX_SERVICE = "service.";
     private static final String FRAMEWORK_PREFIX_BUNDLE = "bundle.";
@@ -69,7 +75,7 @@ public class ExternalEventHandler implements EventHandler {
         List<String> ignored = new ArrayList<>();
         SecurityEvent.Builder builder = reservedFields(event, eventType, ignored);
         addDetail(event, builder, ignored);
-        eventLog.record(builder.build());
+        eventLog.recordEvent(builder.build());
     }
 
     private static SecurityEvent.Builder reservedFields(Event event, String eventType, List<String> ignored) {
@@ -90,10 +96,14 @@ public class ExternalEventHandler implements EventHandler {
             // A value that is not a hash can be the session identifier itself.
             ignored.add(PROP_SESSION_REF);
         }
-        Instant timestamp = timestampOf(text(event, "timestamp"));
+        String givenTime = text(event, PROP_TIMESTAMP);
+        Instant timestamp = timestampOf(givenTime);
         if (timestamp != null) {
             // The producer chose the time of the event: the line also gives the time of its arrival.
             builder.timestamp(timestamp).detail(DETAIL_RECEIVED_AT, EventJson.formatTimestamp(Instant.now()));
+        } else if (givenTime != null) {
+            // The line has the time of its arrival, and says that it did not use the time of the producer.
+            ignored.add(PROP_TIMESTAMP);
         }
         Outcome outcome = Outcome.parse(text(event, "outcome"));
         if (outcome != null) {
@@ -123,18 +133,22 @@ public class ExternalEventHandler implements EventHandler {
                 continue;
             }
             String value = text(event, name);
-            if (value == null || !FieldCleaner.isValidKey(name) || FieldCleaner.isSecretKey(name) || count >= MAX_DETAIL_FIELDS) {
-                if (FieldCleaner.isValidKey(name)) {
-                    ignored.add(name);
-                }
-                continue;
+            if (isDetail(name, value) && count < MAX_DETAIL_FIELDS) {
+                builder.detail(name, value);
+                count++;
+            } else if (FieldCleaner.isValidKey(name)) {
+                ignored.add(name);
             }
-            builder.detail(name, value);
-            count++;
         }
         if (!ignored.isEmpty()) {
             builder.detail(DETAIL_IGNORED, String.join(",", ignored));
         }
+    }
+
+    /** @return true when the module can write the property as a detail field of the line */
+    private static boolean isDetail(String name, String value) {
+        return value != null && FieldCleaner.isValidKey(name) && !FieldCleaner.isSecretKey(name)
+                && !OWN_DETAIL_FIELDS.contains(name);
     }
 
     private static boolean isFrameworkProperty(String name) {
@@ -148,13 +162,17 @@ public class ExternalEventHandler implements EventHandler {
         return value instanceof String || value instanceof Number || value instanceof Boolean ? value.toString() : null;
     }
 
-    /** @return the time that the producer gave, or null when it gave none or one that is not valid */
+    /**
+     * @return the time that the producer gave, or null when it gave none, one that is not valid, or one
+     *         outside the years 1970 to 9999: such a time cannot be written as the others are
+     */
     private static Instant timestampOf(String text) {
         if (text == null) {
             return null;
         }
         try {
-            return Instant.parse(text);
+            Instant instant = Instant.parse(text);
+            return instant.isBefore(MIN_TIMESTAMP) || instant.isAfter(MAX_TIMESTAMP) ? null : instant;
         } catch (DateTimeParseException e) {
             return null;
         }

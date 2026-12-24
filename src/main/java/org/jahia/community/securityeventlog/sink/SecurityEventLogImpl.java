@@ -20,6 +20,7 @@ import java.nio.file.Paths;
 import java.time.Clock;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -39,12 +40,16 @@ public class SecurityEventLogImpl implements SecurityEventLog {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityEventLogImpl.class);
     private static final long STOP_TIMEOUT_MILLIS = 5_000;
+    private static final long BUILD_ERROR_LOG_INTERVAL_MILLIS = 60_000;
     private static final String NODE_PROPERTY = "cluster.node.serverId";
     private static final String LOG_DIR_PROPERTY = "jahia.log.dir";
 
     private final AtomicReference<State> state = new AtomicReference<>(State.stopped(Settings.parse(null)));
-    /** Many threads record at the same time; a start, a stop or a change of settings runs alone. */
+    /** Many threads record at the same time; the exchange of the writer runs alone. */
     private final ReadWriteLock lifecycle = new ReentrantReadWriteLock();
+    /** One start, stop or change of settings at a time, with its wait for the old writer thread. */
+    private final Object transition = new Object();
+    private final AtomicLong nextBuildErrorLog = new AtomicLong();
     private final Clock clock;
     private final Function<Settings, LineSink> sinkFactory;
 
@@ -61,55 +66,89 @@ public class SecurityEventLogImpl implements SecurityEventLog {
 
     @Activate
     public void activate(Map<String, ?> properties) {
-        lifecycle.writeLock().lock();
-        try {
-            start(Settings.parse(properties), EVENT_STARTED);
-        } finally {
-            lifecycle.writeLock().unlock();
-        }
+        replaceWriter(null, Settings.parse(properties), EVENT_STARTED);
     }
 
     @Modified
     public void modified(Map<String, ?> properties) {
         Settings next = Settings.parse(properties);
-        lifecycle.writeLock().lock();
-        try {
+        synchronized (transition) {
             // The file that the log leaves must say why it has no later line.
-            stop(leavesTheFile(state.get().settings, next) ? EVENT_SETTINGS_CHANGED : null);
-            start(next, EVENT_SETTINGS_CHANGED);
-        } finally {
-            lifecycle.writeLock().unlock();
+            replaceWriter(leavesTheFile(state.get().settings, next) ? EVENT_SETTINGS_CHANGED : null, next, EVENT_SETTINGS_CHANGED);
         }
     }
 
     @Deactivate
     public void deactivate() {
-        lifecycle.writeLock().lock();
-        try {
-            stop(EVENT_STOPPED);
-        } finally {
-            lifecycle.writeLock().unlock();
+        replaceWriter(EVENT_STOPPED, null, null);
+    }
+
+    /**
+     * Stops the writer, and starts another one when there are new settings. A caller of
+     * {@link #recordEvent(SecurityEvent)} waits only for the exchange of the two writers, so no event goes
+     * to a writer that stopped. The wait for the old writer thread is outside that lock: a disk that
+     * does not answer must not hold the threads that record. The new writer starts when the old one
+     * is done, so two threads never write the same file; its lines wait in its queue until then. The
+     * old writer stops also when the new one cannot be built.
+     *
+     * @param lastEvent  the type of the last event of the old writer, or null for none
+     * @param next       the new settings, or null to stop only
+     * @param firstEvent the type of the first event of the new writer
+     */
+    private void replaceWriter(String lastEvent, Settings next, String firstEvent) {
+        synchronized (transition) {
+            AsyncLineWriter old = null;
+            AsyncLineWriter fresh;
+            lifecycle.writeLock().lock();
+            try {
+                old = detach(lastEvent);
+                fresh = next == null ? null : attach(next, firstEvent);
+            } finally {
+                lifecycle.writeLock().unlock();
+                // Also when the new writer cannot be built: the old thread and its file must not stay.
+                if (old != null) {
+                    old.stop(STOP_TIMEOUT_MILLIS);
+                }
+            }
+            if (fresh != null) {
+                fresh.start();
+            }
         }
     }
 
     /**
-     * A change of settings stops one writer and starts another. A caller of this method waits for the
-     * end of that change, so no event goes to a writer that stopped, and none is dropped without a count.
+     * A caller waits only while a start, a stop or a change of settings exchanges the writer, so no
+     * event goes to a writer that stopped, and none is dropped without a count.
      */
     @Override
-    public void record(SecurityEvent event) {
+    public void recordEvent(SecurityEvent event) {
         if (event == null) {
             return;
         }
         lifecycle.readLock().lock();
         try {
-            State current = state.get();
-            if (current.writer != null) {
-                SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
-                current.writer.offer(EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName()));
+            AsyncLineWriter writer = state.get().writer;
+            if (writer != null) {
+                offer(writer, event);
             }
         } finally {
             lifecycle.readLock().unlock();
+        }
+    }
+
+    /** An event whose line cannot be built is counted as lost: the failure never goes to the caller. */
+    private void offer(AsyncLineWriter writer, SecurityEvent event) {
+        try {
+            SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
+            writer.offer(EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName()));
+        } catch (RuntimeException e) {
+            writer.countLost();
+            long now = clock.millis();
+            long next = nextBuildErrorLog.get();
+            if (now >= next && nextBuildErrorLog.compareAndSet(next, now + BUILD_ERROR_LOG_INTERVAL_MILLIS)) {
+                LOGGER.error("Cannot build the line of a security event of type {}: the event is counted as lost",
+                        event.getEventType(), e);
+            }
         }
     }
 
@@ -123,36 +162,38 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         return state.get().settings;
     }
 
-    private void start(Settings settings, String eventType) {
+    /** @return the writer of the new settings, not started yet, or null when nothing is recorded */
+    private AsyncLineWriter attach(Settings settings, String eventType) {
         for (String warning : settings.getWarnings()) {
             LOGGER.warn("Security event log configuration: {}", warning);
         }
         if (!settings.isEnabled()) {
             state.set(State.stopped(settings));
             LOGGER.warn("The security event log is disabled by its configuration: no event is recorded");
-            return;
+            return null;
         }
         LineSink sink = sinkFactory.apply(settings);
         if (sink == null) {
             state.set(State.stopped(settings));
-            return;
+            return null;
         }
         AsyncLineWriter writer = new AsyncLineWriter(sink, settings.getQueueSize(), this::lossLine);
-        writer.start();
         state.set(new State(settings, writer));
-        record(selfEvent(eventType).build());
+        recordEvent(selfEvent(eventType).build());
+        return writer;
     }
 
-    private void stop(String eventType) {
+    /** @return the writer that the log leaves, which the caller must stop, or null when there was none */
+    private AsyncLineWriter detach(String eventType) {
         State current = state.get();
         if (current.writer == null) {
-            return;
+            return null;
         }
         if (eventType != null) {
-            record(selfEvent(eventType).build());
+            recordEvent(selfEvent(eventType).build());
         }
         state.set(State.stopped(current.settings));
-        current.writer.stop(STOP_TIMEOUT_MILLIS);
+        return current.writer;
     }
 
     private LineSink fileSink(Settings settings) {

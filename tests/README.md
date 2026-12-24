@@ -46,14 +46,22 @@ half second, for 10 seconds, until the event is there.
   rewrites it in another format, and the test image cannot read that format.
 - A Jahia Enterprise license. Put its base64 text in the `JAHIA_LICENSE` variable, or put the file
   at `/tmp/license.xml`.
-- The module, built with `mvn clean install` in the parent folder. The script `ci.build.sh` copies
+- The module, built with `mvn clean install` in the parent folder, with a Java 11 JDK. The script `ci.build.sh` copies
   `../target/*-SNAPSHOT.jar` to `artifacts/`.
 
 ## Configuration
 
 The scripts read the file `.env` when it exists, and the file `.env.example` if not. Git ignores
-`.env`. Keep a secret, such as the license, in `.env` or in your shell, and never in
-`.env.example`.
+`.env`.
+
+Do not put a secret, such as the license, in `.env` or in `.env.example`. The script `ci.build.sh`
+copies this folder into the Cypress image, and the file `.env` goes with it. That build uses the
+ignore file of `@jahia/cypress`, which does not exclude `.env`. The file `.dockerignore` of this
+folder excludes `.env`. Docker reads that file only for a build with the `Dockerfile` of this
+folder, or for a build without BuildKit.
+
+Give the license in the `JAHIA_LICENSE` variable of your shell, or as the file `/tmp/license.xml`.
+Do not push the Cypress image to a registry, and do not share it.
 
 | Variable | Value in `.env.example` | Meaning |
 | --- | --- | --- |
@@ -63,8 +71,8 @@ The scripts read the file `.env` when it exists, and the file `.env.example` if 
 | `JAHIA_CLUSTER_ENABLED` | `false` | The specs use one Jahia node. |
 | `MODULE_ID` | `security-event-log` | The harness stops when Jahia does not have this module. |
 | `JAHIA_URL` | `http://localhost:8080` | The URL of Jahia, for Cypress in Docker and for Cypress on your machine. |
-| `JAHIA_PORT` | `8080` | The port of your machine for Jahia. |
-| `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. |
+| `JAHIA_PORT` | `8080` | The port of your machine for Jahia. Docker opens it on `127.0.0.1` only. |
+| `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. Docker opens it on `127.0.0.1` only. |
 | `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only. |
 | `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
 
@@ -72,6 +80,9 @@ The Cypress container uses the network of the Jahia container, so Jahia is at `l
 for it. The scripts of `@jahia/cypress` read `.env.example` inside the Cypress container too, and
 its `JAHIA_URL` replaces the one of `docker-compose.yml`. With this network, one URL is correct in
 Docker and on your machine.
+
+Another machine cannot reach the two ports. The Java debugger asks for no password, and the
+account of `root` has a test password, so do not publish these ports on another address.
 
 If another program uses port 8080, set `JAHIA_PORT` to another port in `.env`. Do not change
 `JAHIA_URL` in `.env`, because the Cypress container reads this file too. For a Cypress on your
@@ -84,12 +95,17 @@ The continuous integration uses this method.
 ```bash
 bash ci.build.sh      # build the Cypress image, with the module from ../target
 bash ci.startup.sh    # start Jahia, install the module, run the specs
+docker cp "cypress:/home/jahians/results" .   # copy the reports to results/
 ```
 
-Run `ci.build.sh` again after each change in this folder. If you do not, the image has the old
-files.
+Run `ci.build.sh` again after each change of the module or of this folder. If you do not, the image
+has the old files.
 
-The reports are in `results/`. To stop and remove the containers, run `docker-compose down`.
+The reports stay in the Cypress container until you copy them. To stop and remove the containers, run
+`source set-env.sh && docker-compose down`.
+
+The containers have the fixed names `jahia` and `cypress`. The test harnesses of other modules use
+the same names, so run one harness at a time on one machine.
 
 ## Run Cypress on your machine
 
@@ -97,11 +113,16 @@ Use this method to write or debug a spec.
 
 ```bash
 yarn                      # install the dependencies, with Yarn Classic
-./ci.startup.sh notests   # start Jahia only
-./env.run.sh              # install the module and run the specs one time
 source set-env.sh         # export the variables, in each new terminal
+bash ci.build.sh          # build the image and copy the module to artifacts/
+npx --yes --package @jahia/cypress@7.4.0 ci.startup notests   # start Jahia only
+./env.run.sh              # install the module and run the specs one time
 yarn e2e:debug            # open the Cypress runner
 ```
+
+The script `ci.startup.sh` of this folder does not pass `notests` to the harness. For that reason,
+the block above calls the harness directly for this step. Use the version of `@jahia/cypress` that
+`package.json` gives.
 
 To run the specs against a Jahia server that is already running, set `JAHIA_URL` and
 `SUPER_USER_PASSWORD` in your shell and run `yarn e2e:ci`. The server must have the module.

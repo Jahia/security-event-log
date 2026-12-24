@@ -24,14 +24,19 @@ public final class IpLiterals {
             return null;
         }
         try {
-            // The text holds digits, hex letters, dots and colons only, so this call resolves no name.
+            // The text holds digits, hex letters, dots and colons only, and starts with none of the dots:
+            // the JDK reads such a text as a literal or refuses it, so this call resolves no name.
             return InetAddress.getByName(text);
         } catch (UnknownHostException e) {
             return null;
         }
     }
 
-    private static boolean looksLikeLiteral(String text) {
+    static boolean looksLikeLiteral(String text) {
+        if (text.charAt(0) == '.') {
+            // The JDK takes a text that starts with a dot for a host name.
+            return false;
+        }
         boolean colon = text.indexOf(':') >= 0;
         int dots = 0;
         for (int i = 0; i < text.length(); i++) {

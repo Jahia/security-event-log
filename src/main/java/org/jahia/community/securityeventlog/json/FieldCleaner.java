@@ -2,6 +2,7 @@ package org.jahia.community.securityeventlog.json;
 
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The rules for a value before it goes in a log line: a length limit that always shows what it cut,
@@ -14,14 +15,38 @@ public final class FieldCleaner {
     /** The longest name of a detail field. */
     public static final int MAX_KEY_LENGTH = 64;
 
-    /** A field whose name contains one of these words may hold a secret. */
-    private static final String[] SECRET_PARTS = {
-        "password", "passwd", "passphrase", "pwd", "secret", "credential", "authorization", "bearer", "jwt",
-        "cookie", "jsessionid", "sessionid", "apikey", "accesskey", "privatekey", "digest", "token"
-    };
-    /** Short words that mean a secret only when they are the whole name. */
-    private static final Set<String> SECRET_NAMES = Set.of("pass", "sid", "session", "auth", "key");
-    /** Names that contain a word of {@link #SECRET_PARTS} and never hold a secret. */
+    /**
+     * List 1. A field whose name contains one of these texts may hold a secret. The name is compared in
+     * lower case and without its '_', '-' and '.' characters, so "recovery_code" contains "recoverycode".
+     * Each text is long enough to be rare inside a harmless name.
+     */
+    static final Set<String> SECRET_PARTS = Set.of(
+            // passwords and other things that a user knows
+            "password", "passwd", "passphrase", "passcode", "passkey", "pwd", "pincode", "secret", "credential",
+            "userpass", "newpass", "oldpass", "adminpass", "userpin",
+            // codes that a user receives or keeps
+            "recoverycode", "backupcode", "verificationcode", "securitycode", "onetimecode", "authcode",
+            "otpcode", "userotp", "smsotp", "mfacode", "smscode", "logincode", "resetcode", "activationcode",
+            "confirmationcode", "scratchcode",
+            // what a request carries to prove who sends it
+            "authorization", "authheader", "bearer", "jwt", "token", "cookie", "jsessionid", "sessionid", "sessid",
+            "samlresponse", "assertion", "csrf", "xsrf", "signature", "digest",
+            // keys
+            "apikey", "accesskey", "privatekey", "signingkey", "encryptionkey", "masterkey", "sharedkey",
+            "sessionkey", "sshkey", "hmackey", "clientkey", "aeskey", "authkey");
+    /**
+     * List 2. Short words that mean a secret when they are one word of the name, as in "otpCode",
+     * "user_pin", "userPass" or "OTP". Inside a longer word they mean nothing: "notPublished" holds
+     * "otp", "opinion" holds "pin", and "bypass" holds "pass".
+     */
+    static final Set<String> SECRET_WORDS = Set.of(
+            "otp", "otps", "totp", "hotp", "pin", "nonce", "pass", "pw", "sid", "cvv");
+    /** List 3. Words that mean a secret only when they are the whole name: "sessionRef" and "siteKey" hold none. */
+    static final Set<String> SECRET_NAMES = Set.of(
+            "session", "auth", "key");
+    /** Where a name is cut in words: at each character that is not a letter, and where the case changes. */
+    private static final Pattern WORD_BOUNDARY = Pattern.compile("[^A-Za-z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])");
+    /** Names that contain a text of {@link #SECRET_PARTS} and never hold a secret. */
     private static final Set<String> SAFE_NAMES = Set.of("tokenname");
 
     private FieldCleaner() {
@@ -56,6 +81,11 @@ public final class FieldCleaner {
     }
 
     /**
+     * The rule: a name is cut in words at each character that is not a letter and where the case
+     * changes. The name is the name of a secret when it contains a text of {@link #SECRET_PARTS}, when
+     * one of its words or the whole name is in {@link #SECRET_WORDS}, or when the whole name is in
+     * {@link #SECRET_NAMES}.
+     *
      * @param key the name of a detail field
      * @return true when the name says that the value may be a secret, so the field must not be written
      */
@@ -64,11 +94,15 @@ public final class FieldCleaner {
         if (SAFE_NAMES.contains(name)) {
             return false;
         }
-        if (SECRET_NAMES.contains(name)) {
+        if (SECRET_NAMES.contains(name) || SECRET_WORDS.contains(name)) {
             return true;
         }
-        for (String part : SECRET_PARTS) {
-            if (name.contains(part)) {
+        return SECRET_PARTS.stream().anyMatch(name::contains) || hasSecretWord(key);
+    }
+
+    private static boolean hasSecretWord(String key) {
+        for (String word : WORD_BOUNDARY.split(key)) {
+            if (SECRET_WORDS.contains(word.toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }

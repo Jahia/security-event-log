@@ -32,9 +32,12 @@ final class JcrEventMapper {
     static final String TYPE_EXTERNAL_ACE = "jnt:externalAce";
     static final String TYPE_ACL = "jnt:acl";
     static final String TYPE_ROLE = "jnt:role";
+    /** A child node of a role, which holds the permissions that the role gives on another part of the tree. */
+    static final String TYPE_EXTERNAL_PERMISSIONS = "jnt:externalPermissions";
     static final String TYPE_TOKEN = "patnt:token";
 
     private static final String PROP_PASSWORD = "j:password";
+    private static final String DETAIL_EXTERNAL_PERMISSIONS = "externalPermissions";
     private static final String PROP_ACCOUNT_LOCKED = "j:accountLocked";
     private static final String PROP_INHERIT = "j:inherit";
     private static final String MEMBERS_SEGMENT = "/j:members/";
@@ -60,16 +63,37 @@ final class JcrEventMapper {
     static List<MappedChange> map(List<ObservedChange> changes) {
         Map<String, NodeChanges> byNode = new LinkedHashMap<>();
         for (ObservedChange change : changes) {
-            Kind kind = kindOf(change.getNodeTypes());
-            if (kind != null) {
-                boolean property = change.getAction() == ObservedChange.Action.PROPERTY_CHANGED;
-                String nodePath = property ? parentOf(change.getPath()) : change.getPath();
-                byNode.computeIfAbsent(nodePath, path -> new NodeChanges(kind)).add(change, property ? nameOf(change.getPath()) : null);
-            }
+            addChange(byNode, change);
         }
         List<MappedChange> mapped = new ArrayList<>();
         byNode.forEach((path, nodeChanges) -> addEvents(mapped, path, nodeChanges));
         return mapped;
+    }
+
+    private static void addChange(Map<String, NodeChanges> byNode, ObservedChange change) {
+        boolean property = change.getAction() == ObservedChange.Action.PROPERTY_CHANGED;
+        String nodePath = property ? parentOf(change.getPath()) : change.getPath();
+        if (change.getNodeTypes().contains(TYPE_EXTERNAL_PERMISSIONS)) {
+            addExternalPermissionsChange(byNode, nodePath, property ? nameOf(change.getPath()) : null);
+            return;
+        }
+        Kind kind = kindOf(change.getNodeTypes());
+        if (kind != null) {
+            byNode.computeIfAbsent(nodePath, path -> new NodeChanges(kind)).add(change, property ? nameOf(change.getPath()) : null);
+        }
+    }
+
+    /**
+     * External permissions are a part of the definition of the role above them: their change is a
+     * change of that role. A property that Jahia writes by itself is no change of the role.
+     *
+     * @param nodePath the path of the external permissions node
+     * @param property the name of the property that changed, or null when the node was added or removed
+     */
+    private static void addExternalPermissionsChange(Map<String, NodeChanges> byNode, String nodePath, String property) {
+        if (property == null || !IGNORED_PROPERTIES.contains(property)) {
+            byNode.computeIfAbsent(parentOf(nodePath), path -> new NodeChanges(Kind.ROLE)).externalPermissions.add(nameOf(nodePath));
+        }
     }
 
     /** @return the kind of a node with these types, or null for a node that the module does not record */
@@ -117,7 +141,7 @@ final class JcrEventMapper {
                 addAclEvent(mapped, path, changes);
                 break;
             case ROLE:
-                addSimple(mapped, path, changes, "ROLE", EventNames.CATEGORY_ACCESS, nameOf(path));
+                addRoleEvent(mapped, path, changes);
                 break;
             default:
                 addTokenEvent(mapped, path, changes);
@@ -159,6 +183,23 @@ final class JcrEventMapper {
             mapped.add(mappedChange(prefix + "_UPDATED", category, changes.kind, path, true).target(target)
                     .properties(changes.properties));
         }
+    }
+
+    /**
+     * A role that the save created or deleted gives one event, also when its external permissions
+     * changed in the same save. In the other cases, a change of the external permissions is an update
+     * of the role, and the event names them.
+     */
+    private static void addRoleEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
+        int before = mapped.size();
+        addSimple(mapped, path, changes, "ROLE", EventNames.CATEGORY_ACCESS, nameOf(path));
+        if (changes.externalPermissions.isEmpty() || changes.added != changes.removed) {
+            return;
+        }
+        if (mapped.size() == before) {
+            mapped.add(mappedChange("ROLE_UPDATED", EventNames.CATEGORY_ACCESS, Kind.ROLE, path, true).target(nameOf(path)));
+        }
+        mapped.get(before).getEvent().detail(DETAIL_EXTERNAL_PERMISSIONS, String.join(",", changes.externalPermissions));
     }
 
     private static void addMemberEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
@@ -272,6 +313,8 @@ final class JcrEventMapper {
         private boolean added;
         private boolean removed;
         private final Set<String> properties = new TreeSet<>();
+        /** For a role: the names of its external permissions nodes that the save added, changed or removed. */
+        private final Set<String> externalPermissions = new TreeSet<>();
 
         NodeChanges(Kind kind) {
             this.kind = kind;

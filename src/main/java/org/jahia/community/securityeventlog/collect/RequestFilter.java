@@ -86,7 +86,7 @@ public class RequestFilter extends AbstractServletFilter {
         String path = pathOf(request);
         // The parameters are read after the chain, so that Jahia reads the body of the request first.
         boolean mayBeWatched = settings.findWatched(request.getMethod(), path) != null;
-        RequestContext previous = RequestContext.open(request, ClientIpResolver.resolve(request, settings), null);
+        RequestContext previous = RequestContext.open(request, clientIpOf(request, settings), null);
         boolean completed = false;
         try {
             chain.doFilter(servletRequest, servletResponse);
@@ -99,6 +99,16 @@ public class RequestFilter extends AbstractServletFilter {
             } finally {
                 RequestContext.restore(previous);
             }
+        }
+    }
+
+    /** A header that cannot be read must never fail the request: the address of the connection is used. */
+    private static String clientIpOf(HttpServletRequest request, Settings settings) {
+        try {
+            return ClientIpResolver.resolve(request, settings);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Cannot read the address of the client from the request: the address of the connection is used", e);
+            return request.getRemoteAddr();
         }
     }
 
@@ -135,7 +145,7 @@ public class RequestFilter extends AbstractServletFilter {
         if (outcome == Outcome.DENIED && isRedirect(status)) {
             event.reason(earlyUser == null ? REASON_NOT_AUTHENTICATED : REASON_NOT_AUTHORIZED);
         }
-        eventLog.record(event.build());
+        eventLog.recordEvent(event.build());
     }
 
     /** The path inside the web application, as the container resolved it: no query, no path parameter. */

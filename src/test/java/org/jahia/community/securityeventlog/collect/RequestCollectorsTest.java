@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -211,7 +212,7 @@ public class RequestCollectorsTest {
     public void neverFailsARequestWhenTheLogFails() throws IOException, ServletException {
         org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
         when(broken.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
-        doThrow(new IllegalStateException("disk")).when(broken).record(any());
+        doThrow(new IllegalStateException("disk")).when(broken).recordEvent(any());
         filter.setEventLog(broken);
         FilterChain chain = mock(FilterChain.class);
         HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
@@ -220,6 +221,20 @@ public class RequestCollectorsTest {
         filter.doFilter(request, response, chain);
 
         verify(chain).doFilter(request, response);
+        assertNull(RequestContext.current());
+    }
+
+    @Test
+    public void passesARequestWithTheConnectionAddressWhenTheHeaderOfTheProxyCannotBeRead() throws IOException, ServletException {
+        log.configure(java.util.Map.of("clientIpHeader", "X-Forwarded-For", "trustedProxies", "198.51.100.5"));
+        HttpServletRequest request = request("GET", "/cms", "/render");
+        when(request.getHeaders("X-Forwarded-For")).thenThrow(new IllegalStateException("test: the request is recycled"));
+        AtomicReference<RequestContext> seen = new AtomicReference<>();
+        HttpServletResponse response = response(200);
+
+        filter.doFilter(request, response, (req, res) -> seen.set(RequestContext.current()));
+
+        assertEquals("198.51.100.5", seen.get().getClientIp());
         assertNull(RequestContext.current());
     }
 
@@ -393,9 +408,28 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void neverGivesAWordOfAHeaderThatHasNoKnownScheme() {
+        // A client forgot the scheme: the first word is a part of the credential.
+        assertEquals("other", LoginFailureValve.schemeOf("correct horse battery"));
+        assertEquals("other", LoginFailureValve.schemeOf("hunter two"));
+        assertEquals("other", LoginFailureValve.schemeOf("Basic"));
+        assertEquals("other", LoginFailureValve.schemeOf(""));
+    }
+
+    @Test
+    public void namesEachSchemeThatItKnows() {
+        for (String scheme : new String[] {"Basic", "Bearer", "Digest", "Negotiate", "NTLM", "APIToken"}) {
+            assertEquals(scheme.toLowerCase(java.util.Locale.ROOT), LoginFailureValve.schemeOf(scheme + " abc"));
+        }
+    }
+
+    @Test
     public void comparesAValveWithItself() {
-        assertEquals(valve, valve);
-        assertEquals(valve.hashCode(), valve.hashCode());
-        assertFalse(valve.equals("valve"));
+        Object sameValve = valve;
+        Object notAValve = "valve";
+
+        assertEquals(sameValve, valve);
+        assertEquals(sameValve.hashCode(), valve.hashCode());
+        assertNotEquals(valve, notAValve);
     }
 }

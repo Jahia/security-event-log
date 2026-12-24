@@ -2,3 +2,5 @@ results/
 run-artifacts/
 node_modules
 lab/
+# The local values of a developer. The harness needs .env.example in the image, so it stays.
+.env
