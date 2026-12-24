@@ -267,6 +267,20 @@ public class JcrEventMapperTest {
     }
 
     @Test
+    public void reportsNoRoleUpdateForATechnicalPropertyOfExternalPermissions() {
+        String scope = EDITOR + "/currentSite-access";
+
+        List<SecurityEvent> technicalOnly = map(property(scope + "/jcr:lastModified", EXTERNAL),
+                property(scope + "/jcr:lastModifiedBy", EXTERNAL));
+        SecurityEvent withARealChange = single(property(scope + "/jcr:lastModified", EXTERNAL),
+                property(scope + "/j:permissionNames", EXTERNAL));
+
+        assertTrue(technicalOnly.toString(), technicalOnly.isEmpty());
+        assertEquals("ROLE_UPDATED", withARealChange.getEventType());
+        assertEquals("currentSite-access", withARealChange.getDetail().get("externalPermissions"));
+    }
+
+    @Test
     public void reportsOneUpdateForARoleAndItsExternalPermissionsInOneSave() {
         SecurityEvent event = single(property(EDITOR + "/currentSite-access/j:permissionNames", EXTERNAL),
                 property(EDITOR + "/j:permissionNames", "jnt:role"),

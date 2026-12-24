@@ -74,13 +74,25 @@ final class JcrEventMapper {
         boolean property = change.getAction() == ObservedChange.Action.PROPERTY_CHANGED;
         String nodePath = property ? parentOf(change.getPath()) : change.getPath();
         if (change.getNodeTypes().contains(TYPE_EXTERNAL_PERMISSIONS)) {
-            // These permissions are a part of the definition of the role above them: the change is a change of that role.
-            byNode.computeIfAbsent(parentOf(nodePath), path -> new NodeChanges(Kind.ROLE)).externalPermissions.add(nameOf(nodePath));
+            addExternalPermissionsChange(byNode, nodePath, property ? nameOf(change.getPath()) : null);
             return;
         }
         Kind kind = kindOf(change.getNodeTypes());
         if (kind != null) {
             byNode.computeIfAbsent(nodePath, path -> new NodeChanges(kind)).add(change, property ? nameOf(change.getPath()) : null);
+        }
+    }
+
+    /**
+     * External permissions are a part of the definition of the role above them: their change is a
+     * change of that role. A property that Jahia writes by itself is no change of the role.
+     *
+     * @param nodePath the path of the external permissions node
+     * @param property the name of the property that changed, or null when the node was added or removed
+     */
+    private static void addExternalPermissionsChange(Map<String, NodeChanges> byNode, String nodePath, String property) {
+        if (property == null || !IGNORED_PROPERTIES.contains(property)) {
+            byNode.computeIfAbsent(parentOf(nodePath), path -> new NodeChanges(Kind.ROLE)).externalPermissions.add(nameOf(nodePath));
         }
     }
 
