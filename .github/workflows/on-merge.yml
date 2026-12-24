@@ -1,5 +1,8 @@
 # Builds the module on each merge to main, and uploads its CycloneDX SBOM to OWASP
-# Dependency-Track, as the Jahia 3rd-party libraries standard (ISPOL08.A18024) states.
+# Dependency-Track, as the Jahia standard for third-party libraries states.
+#
+# Each action is pinned to a commit, because the jobs give secrets to the actions: a tag can move
+# to other code, and a commit cannot. The comment gives the version, and Dependabot updates both.
 name: On merge to main
 
 on:
@@ -23,8 +26,8 @@ jobs:
         username: ${{ secrets.GH_PACKAGES_USERNAME }}
         password: ${{ secrets.GH_PACKAGES_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: jahia/jahia-modules-action/build@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jahia/jahia-modules-action/build@48fba59c7d8d76f23c252c8b7094276128cf0a2b # v2.119.7
         with:
           nexus_username: ${{ secrets.NEXUS_USERNAME }}
           nexus_password: ${{ secrets.NEXUS_PASSWORD }}
@@ -36,7 +39,7 @@ jobs:
     container:
       image: cyclonedx/cyclonedx-cli:0.24.2
     steps:
-      - uses: jahia/jahia-modules-action/sbom-processing@v2
+      - uses: jahia/jahia-modules-action/sbom-processing@48fba59c7d8d76f23c252c8b7094276128cf0a2b # v2.119.7
         with:
           dependencytrack_hostname: ${{ vars.DEPENDENCYTRACK_HOSTNAME }}
           dependencytrack_apikey: ${{ secrets.DEPENDENCYTRACK_APIKEY }}
