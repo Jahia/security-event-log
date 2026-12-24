@@ -1,4 +1,4 @@
-FROM cypress/base:22.15.1
+FROM cypress/base:26.15.0
 
 RUN apt-get update && apt-get install -y jq curl
 
