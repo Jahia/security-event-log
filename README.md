@@ -15,17 +15,31 @@ Another module can add its own events with one OSGi call and no dependency on th
 The module helps an organisation to meet controls 8.15 (Logging) and 8.16 (Monitoring activities) of
 ISO/IEC 27001:2022 Annex A.
 
-```bash
-mvn clean install
-# then deploy target/security-event-log-1.0.0-SNAPSHOT.jar as any other Jahia module
-```
-
-The module then writes to `security-events.log` in the log folder of Jahia, with no configuration.
+After [the installation](#installation), the module writes to `security-events.log` in the log folder
+of Jahia, with no configuration.
 
 ## Requirements
 
 - Jahia 8.2.3.0 or later. The lab test of this module ran on Jahia 8.2.3.12.
 - Java 11 and Maven to build the module.
+
+## Installation
+
+The module is one JAR file. Take the JAR of a release, or build it from the sources. Deploy it as any
+other Jahia module, for example with the module page of the server administration, and start it.
+
+## Build
+
+Build the module with a Java 11 JDK:
+
+```bash
+JAVA_HOME=/path/to/jdk-11 mvn clean install
+```
+
+The build writes the JAR in `target/`, for example `target/security-event-log-1.0.0-SNAPSHOT.jar`. It
+also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
+The workflow `.github/workflows/on-merge.yml` sends this SBOM to OWASP Dependency-Track on each push
+to `main`.
 
 ## An example of a line
 
@@ -65,7 +79,7 @@ The fields always come in the order of this table. A field that has no value is 
 | `outcome` | `success`, `failure` or `denied`. |
 | `actor` | The name of the user who did the action. A guest has no `actor`. |
 | `effectiveUser` | The user whose rights the actor used, when the actor was elevated to another user. |
-| `target` | The object of the action: a user name, a group name, a module name or a configuration PID. |
+| `target` | The object of the action: for example a user name, a group name, a role name, a module name or a configuration PID. |
 | `site` | The key of the site, when the path of the event is in a site. |
 | `path` | The path of the JCR node, or the path of the HTTP request. The query string is never included. |
 | `sourceIp` | The address of the client, as [The source address](#the-source-address) describes. |
@@ -155,7 +169,7 @@ The two request events come from the configuration key `watchedRequests`, and yo
 endpoints to that key. The `outcome` of a request event comes from the HTTP status:
 
 - `denied` for a status of 401 or 403, and for a redirect that Jahia sent before its session filter
-  ran. The reason is then `not_authenticated` or `not_authorized`.
+  ran. Only such a redirect has a `reason`: `not_authenticated` or `not_authorized`.
 - `failure` for another status of 400 or more, and for a request that ended with an exception.
 - `success` in other cases.
 
@@ -268,7 +282,8 @@ lists.
 ## Configuration
 
 The module installs the file `org.jahia.community.securityeventlog.cfg` in the `karaf/etc` folder
-of Jahia. Jahia applies a change of this file without a restart. Each key is optional.
+of Jahia. Jahia applies a change of this file without a restart. Each key is optional. A value that
+is not valid takes its default, and the log of Jahia holds a warning.
 
 | Key | Default | Effect |
 | -- | -- | -- |
@@ -289,6 +304,14 @@ The default value of `watchedRequests` is
 `PROVISIONING_API_CALL:POST:/modules/api/provisioning, GROOVY_CONSOLE_EXECUTION:*:/modules/tools/groovyConsole.jsp?runScript=true`.
 The method `*` matches every method. A path matches the same path and every path below it. To
 record no request, keep the key and give it an empty value.
+
+The module accepts these values:
+
+- `maxFileSizeMb`: 1 to 10240.
+- `retentionDays`: 0 to 36500.
+- `maxTotalSizeMb`: 0 to 1048576.
+- `queueSize`: 1 to 1000000.
+- `filePermissions`: `rw-`, then `r` or `-` for the group and for the others, such as `rw-r-----`.
 
 A rule can end with `?name=value`. The rule then records only the requests in which the parameter
 `name` has this value. The default rule of the Groovy console uses `?runScript=true`. The
@@ -369,6 +392,9 @@ The contract of the topic is version 1.0, and it has these rules:
 - The module removes from `path` the query string and everything after a `;` or a `#` character.
 - Every other property becomes a field of `detail`. The module accepts 20 such fields for one
   event.
+- The name of such a field has 1 to 64 characters: ASCII letters, digits, `_`, `-` and `.`. The
+  module ignores a property with another name, and does not list it. It also ignores each name that
+  starts with `event.`, `service.` or `bundle.`.
 - A property value is a `String`, a `Number` or a `Boolean`. The module ignores a value of another
   type, and it never calls `toString()` on an object.
 - The names `receivedAt` and `ignoredProperties` belong to the module. The module ignores a
@@ -407,7 +433,16 @@ that the module could not link to an HTTP request: examine it.
   it did not write and writes the error in the log of Jahia. The writer thread waits 200
   milliseconds and continues. If the writer thread ends while the log is active, the module writes
   an error in the log of Jahia. From then on, it counts each event as lost, until the module
-  starts again.
+  starts again or its configuration changes. The count of lost events is then incomplete. It does
+  not include the lines that waited, and the file gets no report of the later losses.
+- **Writer start.** A change of the configuration creates a new writer thread. If the thread cannot
+  start, for example because the system cannot create a thread, the module accepts events that
+  nobody writes. These events are lost, until the next change of the configuration or the next
+  start of the module. The module writes no error of its own for this case.
+- **Names of secrets.** The rule of [Names of secrets](#names-of-secrets) uses lists, and a list can
+  never be complete. Some names of one word and some synonyms still pass, for example
+  `currentpass`, `pswd`, `creds` and `privKey`. The module that posts an event stays responsible:
+  it must not send a secret.
 - **Session expiry.** The module records a `LOGOUT` event only when a user uses the logout URL. A
   session that expires produces no event.
 - **Login events.** The `LOGIN_SUCCESS` and `LOGOUT` events depend on the Jahia properties
@@ -421,7 +456,8 @@ that the module could not link to an HTTP request: examine it.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
-  attributes of `jahia-sudo`. No test covers this case with `jahia-sudo` installed.
+  attributes of `jahia-sudo`. Outside a request, it reads the logging key `sudo`. No test
+  covers this case with `jahia-sudo` installed.
 - **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
   request that Jahia authenticates at that moment can run one authentication valve twice.
 - **Other tools.** The default rules watch the provisioning API and the Groovy console. The other
@@ -429,7 +465,8 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`. They are 198 tests, and JaCoCo reports a line coverage of 96 %.
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 198 tests, and JaCoCo reports a
+line coverage of 96.9 %.
 
 The folder `tests` contains an end-to-end suite of 23 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
@@ -441,6 +478,11 @@ users, changes their rights, calls the administration endpoints and removes the 
 `verify.py` then checks that the log contains 32 expected events. It also checks that no line
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
-The Cypress suite and the scenario passed on Jahia 8.2.3.12 on a standalone node. No test covers a cluster, a single
-sign-on login, or the rotation of the file on a real server. Only unit tests cover a change of the
-external permissions of a role: no test changes them on a running Jahia.
+The Cypress suite passed on Jahia 8.2.3.12 on a standalone node. The lab scenario passed there on an
+earlier build of 1.0.0, before the last fixes. No test covers a cluster, a single sign-on login, or the
+rotation of the file on a real server. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
+
+## Security and license
+
+[`SECURITY.md`](SECURITY.md) tells how to report a vulnerability. The module has the MIT license, as
+[`LICENSE.txt`](LICENSE.txt) states.

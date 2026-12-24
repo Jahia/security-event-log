@@ -46,7 +46,7 @@ half second, for 10 seconds, until the event is there.
   rewrites it in another format, and the test image cannot read that format.
 - A Jahia Enterprise license. Put its base64 text in the `JAHIA_LICENSE` variable, or put the file
   at `/tmp/license.xml`.
-- The module, built with `mvn clean install` in the parent folder. The script `ci.build.sh` copies
+- The module, built with `mvn clean install` in the parent folder, with a Java 11 JDK. The script `ci.build.sh` copies
   `../target/*-SNAPSHOT.jar` to `artifacts/`.
 
 ## Configuration
@@ -95,12 +95,17 @@ The continuous integration uses this method.
 ```bash
 bash ci.build.sh      # build the Cypress image, with the module from ../target
 bash ci.startup.sh    # start Jahia, install the module, run the specs
+docker cp "cypress:/home/jahians/results" .   # copy the reports to results/
 ```
 
-Run `ci.build.sh` again after each change in this folder. If you do not, the image has the old
-files.
+Run `ci.build.sh` again after each change of the module or of this folder. If you do not, the image
+has the old files.
 
-The reports are in `results/`. To stop and remove the containers, run `docker-compose down`.
+The reports stay in the Cypress container until you copy them. To stop and remove the containers, run
+`source set-env.sh && docker-compose down`.
+
+The containers have the fixed names `jahia` and `cypress`. The test harnesses of other modules use
+the same names, so run one harness at a time on one machine.
 
 ## Run Cypress on your machine
 
@@ -108,11 +113,16 @@ Use this method to write or debug a spec.
 
 ```bash
 yarn                      # install the dependencies, with Yarn Classic
-./ci.startup.sh notests   # start Jahia only
-./env.run.sh              # install the module and run the specs one time
 source set-env.sh         # export the variables, in each new terminal
+bash ci.build.sh          # build the image and copy the module to artifacts/
+npx --yes --package @jahia/cypress@7.4.0 ci.startup notests   # start Jahia only
+./env.run.sh              # install the module and run the specs one time
 yarn e2e:debug            # open the Cypress runner
 ```
+
+The script `ci.startup.sh` of this folder does not pass `notests` to the harness. For that reason,
+the block above calls the harness directly for this step. Use the version of `@jahia/cypress` that
+`package.json` gives.
 
 To run the specs against a Jahia server that is already running, set `JAHIA_URL` and
 `SUPER_USER_PASSWORD` in your shell and run `yarn e2e:ci`. The server must have the module.
