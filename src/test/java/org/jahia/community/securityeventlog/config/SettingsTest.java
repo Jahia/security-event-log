@@ -2,6 +2,9 @@ package org.jahia.community.securityeventlog.config;
 
 import org.junit.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -169,5 +172,16 @@ public class SettingsTest {
         assertNotNull(settings.findWatched("POST", console, name -> "true"));
         assertNull(settings.findWatched("GET", console, name -> null));
         assertNotNull(settings.findWatched("GET", console));
+    }
+
+    @Test
+    public void theReadmeAndTheDefaultFileGiveTheDefaultRulesOfTheCode() throws IOException {
+        String readme = Files.readString(Path.of("README.md"));
+        String defaultFile = Files.readString(Path.of("src/main/resources/META-INF/configurations", Settings.PID + ".cfg"));
+
+        for (String rule : Settings.DEFAULT_WATCHED_REQUESTS.split(",")) {
+            assertTrue(rule, readme.contains(rule));
+            assertTrue(rule, defaultFile.contains(rule));
+        }
     }
 }
