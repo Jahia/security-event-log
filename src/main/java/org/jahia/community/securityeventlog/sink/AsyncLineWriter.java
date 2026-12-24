@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -24,6 +24,8 @@ public final class AsyncLineWriter {
     private static final Logger LOGGER = LoggerFactory.getLogger(AsyncLineWriter.class);
     private static final long POLL_MILLIS = 200;
     private static final long ERROR_LOG_INTERVAL_MILLIS = 60_000;
+    /** After a failure of its loop, the thread waits this time: a failure that lasts must not make it spin. */
+    private static final long ERROR_PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
     /** While lines wait, the file gets one loss report in this time at most. */
     static final long LOSS_REPORT_INTERVAL_MILLIS = 5_000;
 
@@ -31,9 +33,11 @@ public final class AsyncLineWriter {
     private final LineSink sink;
     private final LongFunction<String> lossLine;
     private final AtomicLong lost = new AtomicLong();
-    private final AtomicBoolean running = new AtomicBoolean(true);
+    /** A plain field: the code that reads and writes it must run when the server has no memory left. */
+    private volatile boolean running = true;
     private final Thread thread;
     private final LongSupplier clock;
+    private final Runnable errorPause;
     /** The times from which the thread may log or report again. Only the writer thread uses them. */
     private long nextErrorLog;
     private long nextFatalLog;
@@ -50,25 +54,45 @@ public final class AsyncLineWriter {
 
     /** For the tests: a clock of their own, in milliseconds. */
     AsyncLineWriter(LineSink sink, int queueSize, LongFunction<String> lossLine, LongSupplier clock) {
+        this(sink, new ArrayBlockingQueue<>(queueSize), lossLine, clock, AsyncLineWriter::pauseAfterError);
+    }
+
+    /** For the tests: a queue that can fail, and a pause of their own after a failure. */
+    AsyncLineWriter(LineSink sink, BlockingQueue<String> queue, LongFunction<String> lossLine, LongSupplier clock,
+            Runnable errorPause) {
         this.sink = sink;
         this.clock = clock;
-        this.queue = new ArrayBlockingQueue<>(queueSize);
+        this.queue = queue;
         this.lossLine = lossLine;
+        this.errorPause = errorPause;
         this.thread = new Thread(this::run, "security-event-log-writer");
         this.thread.setDaemon(true);
     }
 
+    /** The pause of the writer thread after a failure of its loop. */
+    static void pauseAfterError() {
+        pause(ERROR_PAUSE_NANOS);
+    }
+
+    private static void pause(long nanos) {
+        LockSupport.parkNanos(nanos);
+    }
+
     /** Starts the writer thread. */
     public void start() {
+        // The JVM links a call the first time that the call runs, and the link can need memory. This
+        // empty pause links the call now, so that the pause after a failure works with no memory left.
+        pause(0);
         thread.start();
     }
 
     /**
      * @param line a line to write
-     * @return false when the queue is full or the writer is stopped: the line is counted as lost
+     * @return false when the queue is full, or when the writer is stopped or its thread ended: the line
+     *         is counted as lost
      */
     public boolean offer(String line) {
-        if (running.get() && queue.offer(line)) {
+        if (running && queue.offer(line)) {
             return true;
         }
         lost.incrementAndGet();
@@ -91,7 +115,7 @@ public final class AsyncLineWriter {
      * @param timeoutMillis the longest time to wait for the lines that wait
      */
     public void stop(long timeoutMillis) {
-        running.set(false);
+        running = false;
         try {
             thread.join(timeoutMillis);
         } catch (InterruptedException e) {
@@ -106,39 +130,39 @@ public final class AsyncLineWriter {
 
     private void run() {
         try {
-            while (running.get() || !queue.isEmpty()) {
-                step(queue.poll(POLL_MILLIS, TimeUnit.MILLISECONDS));
+            while (running || !queue.isEmpty()) {
+                step();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            long unreported = lost.get();
-            if (unreported > 0) {
-                LOGGER.error("The security event log stops with {} lost event(s) that its file does not report", unreported);
-            }
-            sink.close();
+            finish();
         }
     }
 
     /**
-     * Writes one line, then the loss report when it is due. An Error must not end the thread: the
-     * module would look active and write nothing more, with nothing to report the loss. The line is
-     * counted as lost, the Error goes to the log of Jahia, and the thread takes the next line.
+     * Waits for one line and writes it, then writes the loss report when it is due. No failure may end
+     * the thread, also not a failure of the wait when the server has no memory left: the module would
+     * look active and write nothing more, with nothing to report the loss. A line that the failure
+     * stopped is counted as lost, the thread pauses before its next try, and the failure goes to the
+     * log of Jahia.
      *
-     * @param line the line to write, or null when no line waits
+     * @throws InterruptedException when the thread must stop
      */
     @SuppressWarnings("java:S1181") // The Error is caught on purpose, counted and logged: see above.
-    private void step(String line) {
-        boolean handled = line == null;
+    private void step() throws InterruptedException {
+        boolean handled = true;
         try {
+            String line = queue.poll(POLL_MILLIS, TimeUnit.MILLISECONDS);
             if (line != null) {
+                handled = false;
                 write(line);
                 handled = true;
             }
             if (isLossReportDue()) {
                 reportLoss();
             }
-        } catch (Error e) {
+        } catch (RuntimeException | Error e) {
             if (!handled) {
                 lost.incrementAndGet();
             }
@@ -146,16 +170,45 @@ public final class AsyncLineWriter {
         }
     }
 
-    /** Closes the sink, so that it opens its file again, and logs the Error. A second failure here is counted already. */
-    @SuppressWarnings("java:S1181") // A failure to log must not end the thread either.
-    private void recoverFrom(Error error) {
+    /**
+     * Ends the thread. A thread that ends while the writer is not stopped leaves nobody to write the
+     * lines: from now on {@link #offer(String)} refuses each line and counts it, and the log of Jahia
+     * says why.
+     */
+    private void finish() {
+        boolean endedByItself = running;
+        running = false;
+        try {
+            if (endedByItself) {
+                LOGGER.error("The writer thread of the security event log ended although the log is active: "
+                        + "each later event is counted as lost. Restart the module to record events again");
+            }
+            long unreported = lost.get();
+            if (unreported > 0) {
+                LOGGER.error("The security event log stops with {} lost event(s) that its file does not report", unreported);
+            }
+        } finally {
+            sink.close();
+        }
+    }
+
+    /**
+     * Closes the sink, so that it opens its file again, pauses, and logs the failure. The pause keeps
+     * the thread from a loop that never waits while the failure lasts. It comes before the log call:
+     * with no memory left the log call can fail too, and a failure here skips the rest. A second
+     * failure is not counted: the line of the first one is counted already.
+     */
+    @SuppressWarnings("java:S1181") // A failure to pause or to log must not end the thread either.
+    private void recoverFrom(Throwable failure) {
         try {
             sink.close();
+            errorPause.run();
             long now = clock.getAsLong();
             if (now >= nextFatalLog) {
-                nextFatalLog = now + ERROR_LOG_INTERVAL_MILLIS;
                 LOGGER.error("An error hit the writer thread of the security event log: the thread goes on, "
-                        + "and the file reports the events that are lost", error);
+                        + "and the file reports the events that are lost", failure);
+                // Only a log call that worked starts the quiet time: one that failed is tried again at the next failure.
+                nextFatalLog = now + ERROR_LOG_INTERVAL_MILLIS;
             }
         } catch (RuntimeException | Error e) {
             // Nothing more can be done now: the lost line is counted, and the next line is a new try.

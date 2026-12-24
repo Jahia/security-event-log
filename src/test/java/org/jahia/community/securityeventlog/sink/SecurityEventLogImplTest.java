@@ -20,10 +20,13 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -304,5 +307,37 @@ public class SecurityEventLogImplTest {
 
         assertTrue("recordEvent() waited " + waitedMillis + " ms", waitedMillis < 500);
         assertEquals(lines.toString(), 1, lines.stream().filter(line -> line.contains("USER_CREATED")).count());
+    }
+
+    @Test
+    public void stopsTheOldWriterWhenTheNewOneCannotBeBuilt() {
+        AtomicBoolean oldSinkClosed = new AtomicBoolean();
+        LineSink oldSink = new LineSink() {
+            @Override
+            public void write(String line) {
+                lines.add(line);
+            }
+
+            @Override
+            public void close() {
+                oldSinkClosed.set(true);
+            }
+        };
+        AtomicInteger sinks = new AtomicInteger();
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> {
+            if (sinks.incrementAndGet() > 1) {
+                throw new IllegalStateException("test: no sink for the new settings");
+            }
+            return oldSink;
+        });
+        log.activate(new HashMap<>());
+        Map<String, Object> changed = Map.of("queueSize", "5");
+
+        assertThrows(IllegalStateException.class, () -> log.modified(changed));
+
+        // The old writer wrote the line that waited, then its thread ended and closed the sink.
+        assertTrue(oldSinkClosed.get());
+        assertEquals(lines.toString(), 1, lines.size());
+        assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
     }
 }

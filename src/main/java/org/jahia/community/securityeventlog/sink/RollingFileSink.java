@@ -8,6 +8,7 @@ import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -39,7 +40,21 @@ public final class RollingFileSink implements LineSink {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RollingFileSink.class);
 
+    /** Opens the list of the files of a folder whose names match a pattern. */
+    @FunctionalInterface
+    interface FolderListing {
+
+        /**
+         * @param folder the folder to read
+         * @param glob   the pattern of the names
+         * @return the files, which the caller must close
+         * @throws IOException when the folder cannot be opened
+         */
+        DirectoryStream<Path> open(Path folder, String glob) throws IOException;
+    }
+
     private final Path directory;
+    private final FolderListing listing;
     private final String baseName;
     private final String extension;
     private final Pattern rotatedName;
@@ -70,7 +85,13 @@ public final class RollingFileSink implements LineSink {
      * @param clock     the clock that gives the day
      */
     public RollingFileSink(Path directory, String fileName, FilePolicy policy, Clock clock) {
+        this(directory, fileName, policy, clock, Files::newDirectoryStream);
+    }
+
+    /** For the tests: a listing of the folder that can fail. */
+    RollingFileSink(Path directory, String fileName, FilePolicy policy, Clock clock, FolderListing listing) {
         this.directory = directory;
+        this.listing = listing;
         int dot = fileName.lastIndexOf('.');
         this.baseName = dot > 0 ? fileName.substring(0, dot) : fileName;
         this.extension = dot > 0 ? fileName.substring(dot) : "";
@@ -276,12 +297,15 @@ public final class RollingFileSink implements LineSink {
     /** @return the files that this sink rotated, the oldest first */
     private List<Path> rotatedFiles() throws IOException {
         List<Path> rotated = new ArrayList<>();
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, baseName + "-*" + extension)) {
+        try (DirectoryStream<Path> files = listing.open(directory, baseName + "-*" + extension)) {
             for (Path file : files) {
                 if (rotatedName.matcher(file.getFileName().toString()).matches()) {
                     rotated.add(file);
                 }
             }
+        } catch (DirectoryIteratorException e) {
+            // The loop over the files reports a read error of the folder with this exception.
+            throw e.getCause();
         }
         rotated.sort(Comparator.comparing(this::dayOf).thenComparingInt(this::indexOf));
         return rotated;

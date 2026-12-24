@@ -5,12 +5,17 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
+import java.util.Iterator;
 import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -328,5 +333,50 @@ public class RollingFileSinkTest {
         sink.close();
 
         assertEquals(List.of("events", "events-2026-12-23.1"), fileNames());
+    }
+
+    /** A list of files whose read fails, as the JDK reports a read error of a folder. */
+    private static DirectoryStream<Path> unreadable(DirectoryStream<Path> real) {
+        return new DirectoryStream<>() {
+            @Override
+            public Iterator<Path> iterator() {
+                return new Iterator<>() {
+                    @Override
+                    public boolean hasNext() {
+                        throw new DirectoryIteratorException(new IOException("test: the folder cannot be read"));
+                    }
+
+                    @Override
+                    public Path next() {
+                        throw new NoSuchElementException();
+                    }
+                };
+            }
+
+            @Override
+            public void close() throws IOException {
+                real.close();
+            }
+        };
+    }
+
+    @Test
+    public void writesTheLineOfARotationWhenTheFolderCannotBeReadForTheCleanup() throws IOException {
+        AtomicInteger listings = new AtomicInteger();
+        // The first read gives the name of the rotated file. The second one is the read of the cleanup.
+        RollingFileSink.FolderListing failsAtTheSecondRead = (directory, glob) -> {
+            DirectoryStream<Path> real = Files.newDirectoryStream(directory, glob);
+            return listings.incrementAndGet() < 2 ? real : unreadable(real);
+        };
+        RollingFileSink sink = new RollingFileSink(auditFolder(), "security-events.log",
+                new FilePolicy(5, 7, 0, FilePolicy.OWNER_ONLY), clock, failsAtTheSecondRead);
+
+        sink.write("FIRST");
+        sink.write("SECOND");
+        sink.close();
+
+        assertEquals(2, listings.get());
+        assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+        assertEquals(List.of("FIRST"), Files.readAllLines(auditFolder().resolve("security-events-2026-12-23.1.log")));
     }
 }

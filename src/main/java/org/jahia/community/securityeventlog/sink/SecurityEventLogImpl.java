@@ -88,7 +88,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
      * {@link #recordEvent(SecurityEvent)} waits only for the exchange of the two writers, so no event goes
      * to a writer that stopped. The wait for the old writer thread is outside that lock: a disk that
      * does not answer must not hold the threads that record. The new writer starts when the old one
-     * is done, so two threads never write the same file; its lines wait in its queue until then.
+     * is done, so two threads never write the same file; its lines wait in its queue until then. The
+     * old writer stops also when the new one cannot be built.
      *
      * @param lastEvent  the type of the last event of the old writer, or null for none
      * @param next       the new settings, or null to stop only
@@ -96,7 +97,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
      */
     private void replaceWriter(String lastEvent, Settings next, String firstEvent) {
         synchronized (transition) {
-            AsyncLineWriter old;
+            AsyncLineWriter old = null;
             AsyncLineWriter fresh;
             lifecycle.writeLock().lock();
             try {
@@ -104,9 +105,10 @@ public class SecurityEventLogImpl implements SecurityEventLog {
                 fresh = next == null ? null : attach(next, firstEvent);
             } finally {
                 lifecycle.writeLock().unlock();
-            }
-            if (old != null) {
-                old.stop(STOP_TIMEOUT_MILLIS);
+                // Also when the new writer cannot be built: the old thread and its file must not stay.
+                if (old != null) {
+                    old.stop(STOP_TIMEOUT_MILLIS);
+                }
             }
             if (fresh != null) {
                 fresh.start();

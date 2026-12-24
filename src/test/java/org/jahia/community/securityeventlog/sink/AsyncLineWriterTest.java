@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +27,7 @@ public class AsyncLineWriterTest {
 
         private final List<String> lines = new CopyOnWriteArrayList<>();
         private final AtomicBoolean closed = new AtomicBoolean();
+        private final CountDownLatch closedOnce = new CountDownLatch(1);
         private final AtomicBoolean broken = new AtomicBoolean();
         private final CountDownLatch gate = new CountDownLatch(1);
         private final CountDownLatch entered = new CountDownLatch(1);
@@ -65,7 +67,49 @@ public class AsyncLineWriterTest {
         @Override
         public void close() {
             closed.set(true);
+            closedOnce.countDown();
         }
+    }
+
+    /** A queue whose wait for a line fails a number of times, as when the server has no memory left. */
+    private static class FailingQueue extends ArrayBlockingQueue<String> {
+
+        private static final long serialVersionUID = 1L;
+
+        private final AtomicInteger failuresLeft;
+        private final transient Runnable failure;
+        private final AtomicInteger polls = new AtomicInteger();
+
+        /**
+         * @param failures the number of waits that fail before the queue works
+         * @param failure  throws the failure of a wait
+         */
+        FailingQueue(int failures, Runnable failure) {
+            super(10);
+            this.failuresLeft = new AtomicInteger(failures);
+            this.failure = failure;
+        }
+
+        @Override
+        public String poll(long timeout, TimeUnit unit) throws InterruptedException {
+            polls.incrementAndGet();
+            if (failuresLeft.getAndUpdate(left -> Math.max(0, left - 1)) > 0) {
+                failure.run();
+            }
+            return super.poll(timeout, unit);
+        }
+    }
+
+    private static void noMemory() {
+        throw new OutOfMemoryError("test: no memory to wait for a line");
+    }
+
+    private static void noPause() {
+        // A test that does not look at the pause does not wait for it.
+    }
+
+    private static AsyncLineWriter writer(MemorySink sink, FailingQueue queue, Runnable errorPause) {
+        return new AsyncLineWriter(sink, queue, count -> "lost " + count, () -> 0L, errorPause);
     }
 
     @Test
@@ -250,5 +294,73 @@ public class AsyncLineWriterTest {
         writer.stop(5_000);
 
         assertEquals(List.of("one", "lost 1", "two", "lost 1", "three", "four"), sink.lines);
+    }
+
+    @Test
+    public void keepsWritingAfterAnErrorWhileItWaitsForALine() {
+        MemorySink sink = new MemorySink();
+        FailingQueue queue = new FailingQueue(1, AsyncLineWriterTest::noMemory);
+        AsyncLineWriter writer = writer(sink, queue, AsyncLineWriter::pauseAfterError);
+        writer.start();
+
+        boolean accepted = writer.offer("one") && writer.offer("two");
+        writer.stop(5_000);
+
+        assertTrue(accepted);
+        assertEquals(List.of("one", "two"), sink.lines);
+        assertEquals(0, writer.lostCount());
+    }
+
+    @Test
+    public void keepsWritingAfterAnExceptionThatNoCodeExpects() {
+        MemorySink sink = new MemorySink();
+        FailingQueue queue = new FailingQueue(1, () -> {
+            throw new IllegalStateException("test: the queue is broken");
+        });
+        AsyncLineWriter writer = writer(sink, queue, AsyncLineWriterTest::noPause);
+        writer.start();
+
+        writer.offer("one");
+        writer.stop(5_000);
+
+        assertEquals(List.of("one"), sink.lines);
+    }
+
+    @Test
+    public void pausesAfterEachErrorSoThatAShortageDoesNotMakeTheThreadSpin() throws InterruptedException {
+        int failures = 3;
+        MemorySink sink = new MemorySink();
+        FailingQueue queue = new FailingQueue(failures, AsyncLineWriterTest::noMemory);
+        List<Integer> waitsBeforeEachPause = new CopyOnWriteArrayList<>();
+        CountDownLatch everyFailurePaused = new CountDownLatch(failures);
+        AsyncLineWriter writer = writer(sink, queue, () -> {
+            waitsBeforeEachPause.add(queue.polls.get());
+            everyFailurePaused.countDown();
+        });
+        writer.start();
+
+        boolean paused = everyFailurePaused.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS);
+        writer.offer("after the shortage");
+        writer.stop(5_000);
+
+        assertTrue(paused);
+        // One pause after each wait that failed, and no pause after a wait that worked.
+        assertEquals(List.of(1, 2, 3), waitsBeforeEachPause);
+        assertEquals(List.of("after the shortage"), sink.lines);
+    }
+
+    @Test
+    public void refusesALineAndCountsItWhenTheWriterThreadEndedByItself() throws InterruptedException {
+        MemorySink sink = new MemorySink();
+        // An interrupt that the writer did not ask for ends the thread, as the JDK requires.
+        FailingQueue queue = new FailingQueue(1, () -> Thread.currentThread().interrupt());
+        AsyncLineWriter writer = writer(sink, queue, AsyncLineWriterTest::noPause);
+        writer.start();
+        assertTrue(sink.closedOnce.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+
+        boolean accepted = writer.offer("nobody writes this line");
+
+        assertFalse(accepted);
+        assertEquals(1, writer.lostCount());
     }
 }
