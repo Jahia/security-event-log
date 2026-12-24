@@ -40,15 +40,11 @@ updates:
       npm-tests-dependencies:
         patterns:
           - "*"
-    # Only a run of the Docker suite can check a new major version of these tools.
+    # A major version of a test tool needs a migration that a person does and checks with the
+    # Docker suite (ESLint configuration format, Babel, Apollo, Mocha). Dependabot proposes the
+    # minor and the patch versions only.
     ignore:
-      - dependency-name: "cypress"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@jahia/cypress"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "eslint"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "typescript"
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
@@ -58,6 +54,11 @@ updates:
     # A release must be seven days old before a pull request proposes it.
     cooldown:
       default-days: 7
+    # The suite builds its image from the Dockerfile of the @jahia/cypress harness, not from
+    # tests/Dockerfile. The Node major version of this file follows the harness by hand.
+    ignore:
+      - dependency-name: "cypress/base"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
