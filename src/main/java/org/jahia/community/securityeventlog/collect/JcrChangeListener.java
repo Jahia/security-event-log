@@ -33,17 +33,18 @@ import java.util.Locale;
 public class JcrChangeListener extends DefaultEventListener {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JcrChangeListener.class);
-    private static final String WORKSPACE = "default";
+    private static final String DEFAULT_WORKSPACE = "default";
     private static final String SYSTEM_USER = "system";
     private static final String[] NODE_TYPES = {
         JcrEventMapper.TYPE_USER, JcrEventMapper.TYPE_GROUP, JcrEventMapper.TYPE_MEMBER, JcrEventMapper.TYPE_ACE,
-        JcrEventMapper.TYPE_ACL, JcrEventMapper.TYPE_ROLE, JcrEventMapper.TYPE_TOKEN
+        JcrEventMapper.TYPE_ACL, JcrEventMapper.TYPE_ROLE, JcrEventMapper.TYPE_EXTERNAL_PERMISSIONS,
+        JcrEventMapper.TYPE_TOKEN
     };
 
     private SecurityEventLog eventLog;
 
     public JcrChangeListener() {
-        setWorkspace(WORKSPACE);
+        setWorkspace(DEFAULT_WORKSPACE);
     }
 
     @Reference
@@ -88,7 +89,7 @@ public class JcrChangeListener extends DefaultEventListener {
 
     private void recordSafely(MappedChange mapped, JCRSessionWrapper session, String userId) {
         try {
-            record(mapped, session, userId);
+            recordChange(mapped, session, userId);
         } catch (RuntimeException e) {
             // The other events of the save are still recorded.
             LOGGER.warn("Cannot record a change of {} in the security event log", mapped.getNodePath(), e);
@@ -112,7 +113,7 @@ public class JcrChangeListener extends DefaultEventListener {
         }
     }
 
-    private void record(MappedChange mapped, JCRSessionWrapper session, String userId) {
+    private void recordChange(MappedChange mapped, JCRSessionWrapper session, String userId) {
         SecurityEvent.Builder event = mapped.getEvent();
         if (isSystem(userId)) {
             // A system session hides the user: the user of the request, if any, is the best answer.
@@ -126,32 +127,40 @@ public class JcrChangeListener extends DefaultEventListener {
         if (mapped.isNodeExists() && session != null) {
             addNodeDetail(mapped, session);
         }
-        eventLog.record(event.build());
+        eventLog.recordEvent(event.build());
     }
 
     /** Reads what the name of the node does not tell: the roles of an entry, the state of a lock. */
     private static void addNodeDetail(MappedChange mapped, JCRSessionWrapper session) {
         try {
             if (mapped.getKind() == JcrEventMapper.Kind.ACE) {
-                Node ace = session.getNode(mapped.getNodePath());
-                if (ace.hasProperty("j:roles")) {
-                    List<String> roles = new ArrayList<>();
-                    for (Value role : ace.getProperty("j:roles").getValues()) {
-                        roles.add(role.getString());
-                    }
-                    mapped.getEvent().detail("roles", String.join(",", roles));
-                }
-            } else if (mapped.getKind() == JcrEventMapper.Kind.ACL || isLockChange(mapped)) {
-                Node node = session.getNode(mapped.getNodePath());
-                String property = mapped.getKind() == JcrEventMapper.Kind.ACL ? "j:inherit" : "j:accountLocked";
-                if (node.hasProperty(property)) {
-                    mapped.getEvent().detail(mapped.getKind() == JcrEventMapper.Kind.ACL ? "inherit" : "locked",
-                            Boolean.toString(node.getProperty(property).getBoolean()));
-                }
+                addRoles(mapped, session.getNode(mapped.getNodePath()));
+            } else if (mapped.getKind() == JcrEventMapper.Kind.ACL) {
+                addFlag(mapped, session.getNode(mapped.getNodePath()), "j:inherit", "inherit");
+            } else if (isLockChange(mapped)) {
+                addFlag(mapped, session.getNode(mapped.getNodePath()), "j:accountLocked", "locked");
             }
         } catch (RepositoryException | RuntimeException e) {
             // The event is recorded without the detail.
             LOGGER.debug("Cannot read the detail of {}", mapped.getNodePath(), e);
+        }
+    }
+
+    private static void addRoles(MappedChange mapped, Node ace) throws RepositoryException {
+        if (!ace.hasProperty("j:roles")) {
+            return;
+        }
+        List<String> roles = new ArrayList<>();
+        for (Value role : ace.getProperty("j:roles").getValues()) {
+            roles.add(role.getString());
+        }
+        mapped.getEvent().detail("roles", String.join(",", roles));
+    }
+
+    /** Writes a boolean property of the node as a detail field, when the node has it. */
+    private static void addFlag(MappedChange mapped, Node node, String property, String detailName) throws RepositoryException {
+        if (node.hasProperty(property)) {
+            mapped.getEvent().detail(detailName, Boolean.toString(node.getProperty(property).getBoolean()));
         }
     }
 

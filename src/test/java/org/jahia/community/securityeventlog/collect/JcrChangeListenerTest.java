@@ -23,6 +23,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -82,9 +83,10 @@ public class JcrChangeListenerTest {
     public void listensToTheSecurityNodesOfTheDefaultWorkspace() {
         assertEquals("default", listener.getWorkspace());
         assertTrue(Arrays.asList(listener.getNodeTypes()).containsAll(
-                List.of("jnt:user", "jnt:group", "jnt:member", "jnt:ace", "jnt:acl", "jnt:role", "patnt:token")));
-        assertTrue((listener.getEventTypes() & Event.NODE_REMOVED) != 0);
-        assertTrue((listener.getEventTypes() & Event.PROPERTY_CHANGED) != 0);
+                List.of("jnt:user", "jnt:group", "jnt:member", "jnt:ace", "jnt:acl", "jnt:role", "jnt:externalPermissions",
+                        "patnt:token")));
+        assertNotEquals(0, listener.getEventTypes() & Event.NODE_REMOVED);
+        assertNotEquals(0, listener.getEventTypes() & Event.PROPERTY_CHANGED);
         assertEquals(0, listener.getEventTypes() & Event.NODE_MOVED);
     }
 
@@ -188,7 +190,7 @@ public class JcrChangeListenerTest {
         java.util.List<SecurityEvent> recorded = new java.util.ArrayList<>();
         org.mockito.Mockito.doThrow(new IllegalStateException("first"))
                 .doAnswer(invocation -> recorded.add(invocation.getArgument(0)))
-                .when(failingOnce).record(org.mockito.ArgumentMatchers.any());
+                .when(failingOnce).recordEvent(org.mockito.ArgumentMatchers.any());
         listener.setEventLog(failingOnce);
 
         listener.onEvent(events(event(Event.NODE_ADDED, "/groups/a", "alice", "jnt:group"),
