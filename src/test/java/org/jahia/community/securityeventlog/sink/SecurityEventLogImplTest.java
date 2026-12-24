@@ -12,11 +12,15 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -24,6 +28,8 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
 public class SecurityEventLogImplTest {
+
+    private static final long STATE_POLL_MILLIS = 5;
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -80,7 +86,7 @@ public class SecurityEventLogImplTest {
         log.activate(new HashMap<>());
         RequestContext.open(mock(HttpServletRequest.class), "203.0.113.9", "alice");
 
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
         log.deactivate();
 
         String line = lines.get(1);
@@ -96,7 +102,7 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = log();
 
         log.activate(Map.of("enabled", "false"));
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
         log.deactivate();
 
         assertTrue(lines.isEmpty());
@@ -109,9 +115,9 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = log();
         log.activate(new HashMap<>());
 
-        log.record(null);
+        log.recordEvent(null);
         log.deactivate();
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
 
         assertEquals(2, lines.size());
     }
@@ -137,7 +143,7 @@ public class SecurityEventLogImplTest {
         disabled.put("enabled", "false");
 
         log.modified(disabled);
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
 
         assertEquals(2, lines.size());
         assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
@@ -167,7 +173,7 @@ public class SecurityEventLogImplTest {
         int events = 500;
         Thread recorder = new Thread(() -> {
             for (int i = 0; i < events; i++) {
-                log.record(event("USER_CREATED"));
+                log.recordEvent(event("USER_CREATED"));
             }
         });
 
@@ -188,7 +194,7 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> null);
 
         log.activate(new HashMap<>());
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
         log.deactivate();
 
         assertTrue(lines.isEmpty());
@@ -200,7 +206,7 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = new SecurityEventLogImpl(clock, null);
 
         log.activate(Map.of("directory", directory.toString(), "fileName", "audit.json"));
-        log.record(event("USER_CREATED"));
+        log.recordEvent(event("USER_CREATED"));
         log.deactivate();
 
         List<String> written = Files.readAllLines(directory.resolve("audit.json"));
@@ -219,7 +225,7 @@ public class SecurityEventLogImplTest {
             boolean existedBefore = Files.exists(workingFolderFile);
 
             log.activate(new HashMap<>());
-            log.record(event("USER_CREATED"));
+            log.recordEvent(event("USER_CREATED"));
             log.deactivate();
 
             assertTrue(log.settings().isEnabled());
@@ -230,5 +236,73 @@ public class SecurityEventLogImplTest {
                 System.setProperty("jahia.log.dir", saved);
             }
         }
+    }
+
+    @Test
+    public void countsAnEventWhoseLineCannotBeBuiltAsLostAndNeverFailsTheCaller() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        // No formatter can write the year of this time.
+        SecurityEvent impossible = SecurityEvent.builder("USER_CREATED", "c", "s").timestamp(Instant.MAX).build();
+
+        log.recordEvent(impossible);
+        log.recordEvent(event("GROUP_CREATED"));
+        log.deactivate();
+
+        assertEquals(1, lines.stream().filter(line -> line.contains("GROUP_CREATED")).count());
+        List<String> lossLines = lines.stream().filter(line -> line.contains("AUDIT_EVENTS_LOST")).collect(Collectors.toList());
+        assertEquals(lines.toString(), 1, lossLines.size());
+        assertTrue(lossLines.get(0), lossLines.get(0).contains("\"count\":\"1\""));
+    }
+
+    /** Waits until the thread waits for another one with a time limit, for 5 seconds at most. */
+    private static void awaitTimedWait(Thread thread) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (thread.isAlive() && thread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < end) {
+            thread.join(STATE_POLL_MILLIS);
+        }
+    }
+
+    @Test
+    public void letsAnEventInWhileAChangeOfSettingsWaitsForADiskThatDoesNotAnswer() throws InterruptedException {
+        CountDownLatch disk = new CountDownLatch(1);
+        CountDownLatch stuck = new CountDownLatch(1);
+        LineSink stuckSink = new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                stuck.countDown();
+                try {
+                    if (!disk.await(20, TimeUnit.SECONDS)) {
+                        throw new IOException("test: the disk never answered");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                lines.add(line);
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        };
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> stuckSink);
+        log.activate(new HashMap<>());
+        assertTrue(stuck.await(5, TimeUnit.SECONDS));
+        Thread change = new Thread(() -> log.modified(Map.of("queueSize", "5")));
+        change.start();
+        // The change must wait for the writer thread, which waits for the disk.
+        awaitTimedWait(change);
+        assertEquals(Thread.State.TIMED_WAITING, change.getState());
+
+        long before = System.nanoTime();
+        log.recordEvent(event("USER_CREATED"));
+        long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+        disk.countDown();
+        change.join(20_000);
+        log.deactivate();
+
+        assertTrue("recordEvent() waited " + waitedMillis + " ms", waitedMillis < 500);
+        assertEquals(lines.toString(), 1, lines.stream().filter(line -> line.contains("USER_CREATED")).count());
     }
 }

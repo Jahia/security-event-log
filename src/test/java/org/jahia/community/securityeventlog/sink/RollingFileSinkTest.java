@@ -255,6 +255,57 @@ public class RollingFileSinkTest {
     }
 
     @Test
+    public void writesTheLineOfARotationWhenAnOldArchiveCannotBeDeleted() throws IOException {
+        Files.createDirectories(auditFolder());
+        // A folder with the name of an old archive, and a file in it: no delete of the sink can remove it.
+        Path stubborn = Files.createDirectories(auditFolder().resolve("security-events-2026-12-01.1.log"));
+        Files.writeString(stubborn.resolve("inside"), "kept\n");
+        Path expired = Files.write(auditFolder().resolve("security-events-2026-12-02.1.log"), List.of("expired"));
+        RollingFileSink sink = sink(5, 7);
+
+        sink.write("FIRST");
+        sink.write("SECOND");
+        sink.close();
+
+        assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+        assertEquals(List.of("FIRST"), Files.readAllLines(auditFolder().resolve("security-events-2026-12-23.1.log")));
+        assertFalse(Files.exists(expired));
+        assertTrue(Files.isDirectory(stubborn));
+    }
+
+    @Test
+    public void keepsTheSizeLimitWhenAFolderHasTheNameOfAnArchive() throws IOException {
+        Path stubborn = Files.createDirectories(auditFolder().resolve("security-events-2026-12-01.1.log"));
+        Files.writeString(stubborn.resolve("inside"), "kept\n");
+        // Each line fills a file of 10 bytes, and the rotated files may take 15 bytes together.
+        RollingFileSink sink = sink(new FilePolicy(10, 0, 15, FilePolicy.OWNER_ONLY));
+
+        for (String line : List.of("line-0001", "line-0002", "line-0003")) {
+            sink.write(line);
+        }
+        sink.close();
+
+        assertEquals(List.of("security-events-2026-12-01.1.log", "security-events-2026-12-23.2.log", "security-events.log"),
+                fileNames());
+        assertEquals(List.of("line-0003"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void neverDeletesALinkThatHasTheNameOfAnArchive() throws IOException {
+        Files.createDirectories(auditFolder());
+        Path target = Files.write(folder.getRoot().toPath().resolve("elsewhere.log"), List.of("not ours"));
+        Path link = Files.createSymbolicLink(auditFolder().resolve("security-events-2026-12-01.1.log"), target);
+        RollingFileSink sink = sink(5, 7);
+
+        sink.write("FIRST");
+        sink.write("SECOND");
+        sink.close();
+
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(Files.exists(target));
+    }
+
+    @Test
     public void keepsEveryRotatedFileWhenTheRetentionIsZero() throws IOException {
         Path directory = folder.getRoot().toPath().resolve("audit");
         Files.createDirectories(directory);

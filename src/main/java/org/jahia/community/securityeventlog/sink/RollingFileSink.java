@@ -22,7 +22,9 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -169,8 +171,9 @@ public final class RollingFileSink implements LineSink {
         if (Files.exists(file) && Files.size(file) > 0) {
             Files.move(file, nextRotatedFile(day), StandardCopyOption.ATOMIC_MOVE);
         }
-        deleteExpired(today);
+        // The new file comes first: a failure of the cleanup must not lose the line that waits.
         open(today);
+        deleteExpired(today);
     }
 
     /**
@@ -187,16 +190,19 @@ public final class RollingFileSink implements LineSink {
         return directory.resolve(baseName + "-" + fileDay + "." + (highest + 1) + extension);
     }
 
-    /** Deletes the rotated files that are too old, then the oldest ones while their total size is too large. */
-    private void deleteExpired(LocalDate today) throws IOException {
+    /**
+     * Deletes the rotated files that are too old, then the oldest ones while their total size is too
+     * large. A file that cannot be deleted stays, with a warning, and the other files are still handled.
+     */
+    private void deleteExpired(LocalDate today) {
         if (policy.getRetentionDays() <= 0 && policy.getMaxTotalBytes() <= 0) {
             return;
         }
         List<Path> kept = new ArrayList<>();
         LocalDate oldestKept = policy.getRetentionDays() > 0 ? today.minusDays(policy.getRetentionDays()) : LocalDate.MIN;
-        for (Path file : rotatedFiles()) {
+        for (Path file : archives()) {
             if (dayOf(file).isBefore(oldestKept)) {
-                Files.deleteIfExists(file);
+                delete(file);
             } else {
                 kept.add(file);
             }
@@ -206,22 +212,64 @@ public final class RollingFileSink implements LineSink {
         }
     }
 
-    private void deleteOverTotalSize(List<Path> oldestFirst) throws IOException {
+    private void deleteOverTotalSize(List<Path> oldestFirst) {
+        Map<Path, Long> sizes = new LinkedHashMap<>();
         long total = 0;
         for (Path file : oldestFirst) {
-            total += Files.size(file);
+            long fileSize = sizeOf(file);
+            sizes.put(file, fileSize);
+            total += fileSize;
         }
         int deleted = 0;
-        for (Path file : oldestFirst) {
+        for (Map.Entry<Path, Long> archive : sizes.entrySet()) {
             if (total <= policy.getMaxTotalBytes()) {
                 break;
             }
-            total -= Files.size(file);
-            Files.deleteIfExists(file);
-            deleted++;
+            if (delete(archive.getKey())) {
+                total -= archive.getValue();
+                deleted++;
+            }
         }
         if (deleted > 0) {
             LOGGER.warn("The security event log deleted {} rotated file(s) to stay under its total size limit", deleted);
+        }
+    }
+
+    /**
+     * @return the rotated files that the cleanup may delete, the oldest first: regular files only, so
+     *         never a folder or a symbolic link that has the name of a rotated file
+     */
+    private List<Path> archives() {
+        List<Path> regular = new ArrayList<>();
+        try {
+            for (Path file : rotatedFiles()) {
+                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    regular.add(file);
+                }
+            }
+        } catch (IOException e) {
+            LOGGER.warn("The security event log cannot list its rotated files in {}: no old file is deleted", directory, e);
+        }
+        return regular;
+    }
+
+    private static long sizeOf(Path file) {
+        try {
+            return Files.size(file);
+        } catch (IOException e) {
+            // The file left the folder after the list was read: it takes no room.
+            return 0;
+        }
+    }
+
+    /** @return true when the file is not there any more */
+    private static boolean delete(Path file) {
+        try {
+            Files.deleteIfExists(file);
+            return true;
+        } catch (IOException | SecurityException e) {
+            LOGGER.warn("The security event log cannot delete its rotated file {}: delete it by hand", file, e);
+            return false;
         }
     }
 
