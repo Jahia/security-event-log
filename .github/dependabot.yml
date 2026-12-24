@@ -2,6 +2,7 @@
 # - maven:  the OSGi bundle.
 # - npm:    the Cypress test harness of tests/. The "npm" ecosystem also covers its Yarn lockfile.
 # - docker: the base image of the Cypress container.
+# - github-actions: the actions of the workflows.
 # See https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 version: 2
 updates:
@@ -52,6 +53,14 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/tests"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
       interval: "weekly"
     # A release must be seven days old before a pull request proposes it.
