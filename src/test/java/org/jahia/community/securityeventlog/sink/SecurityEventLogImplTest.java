@@ -93,7 +93,7 @@ public class SecurityEventLogImplTest {
         log.deactivate();
 
         String line = lines.get(1);
-        assertTrue(line, line.startsWith("{\"timestamp\":\"2026-12-23T10:00:00.000Z\",\"schemaVersion\":\"1.0\",\"eventId\":\""));
+        assertTrue(line, line.startsWith("{\"timestamp\":\"2026-12-23T10:00:00.000Z\",\"schemaVersion\":\"2.0\",\"eventId\":\""));
         assertTrue(line, line.contains("\"actor\":\"alice\""));
         assertTrue(line, line.contains("\"sourceIp\":\"203.0.113.9\""));
         assertTrue(line, line.contains("\"node\":\"node-a\""));
@@ -339,5 +339,79 @@ public class SecurityEventLogImplTest {
         assertTrue(oldSinkClosed.get());
         assertEquals(lines.toString(), 1, lines.size());
         assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
+    }
+
+    private static LineSink brokenSink() {
+        return new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                throw new IOException("test: the disk is full");
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        };
+    }
+
+    private List<String> lossLines() {
+        return lines.stream().filter(line -> line.contains("AUDIT_EVENTS_LOST")).collect(Collectors.toList());
+    }
+
+    @Test
+    public void countsALossThatACollectorReports() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+
+        log.recordLoss();
+        log.recordLoss();
+        log.deactivate();
+
+        assertEquals(lines.toString(), 1, lossLines().size());
+        assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"2\""));
+    }
+
+    @Test
+    public void ignoresALossWhenNothingIsRecorded() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+
+        log.recordLoss();
+        log.modified(new HashMap<>());
+        log.deactivate();
+
+        assertTrue(lines.toString(), lossLines().isEmpty());
+    }
+
+    @Test
+    public void reportsInTheNextFileTheEventsThatTheOldWriterCouldNotWrite() {
+        AtomicInteger sinks = new AtomicInteger();
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> sinks.incrementAndGet() == 1 ? brokenSink() : memory);
+        log.activate(new HashMap<>());
+        log.recordEvent(event("USER_CREATED"));
+
+        log.modified(Map.of("queueSize", "5"));
+        log.deactivate();
+
+        // The first writer lost its start event and the event of the user, and its file has no report.
+        assertEquals(lines.toString(), 1, lossLines().size());
+        assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"2\""));
+    }
+
+    @Test
+    public void keepsTheLossesOfAStopForTheNextStart() {
+        AtomicInteger sinks = new AtomicInteger();
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> sinks.incrementAndGet() == 1 ? brokenSink() : memory);
+        log.activate(new HashMap<>());
+        // The stop event is lost too: three events in all.
+        log.recordEvent(event("USER_CREATED"));
+        log.deactivate();
+
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        assertEquals(lines.toString(), 1, lossLines().size());
+        assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"3\""));
     }
 }

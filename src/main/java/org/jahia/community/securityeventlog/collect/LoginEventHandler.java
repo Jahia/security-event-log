@@ -12,6 +12,8 @@ import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
@@ -33,6 +35,7 @@ public class LoginEventHandler implements EventHandler {
     static final String TOPIC_LOGOUT = "org/jahia/usersgroups/login/LOGOUT";
     static final String EVENT_LOGIN = "LOGIN_SUCCESS";
     static final String EVENT_LOGOUT = "LOGOUT";
+    private static final Logger LOGGER = LoggerFactory.getLogger(LoginEventHandler.class);
 
     private SecurityEventLog eventLog;
     private Supplier<String> currentUser = CurrentUser::name;
@@ -47,12 +50,22 @@ public class LoginEventHandler implements EventHandler {
         this.currentUser = currentUser;
     }
 
+    /**
+     * The event admin service catches an exception of a handler and goes on: the login works, and
+     * nothing would tell that its event is missing. So this handler catches the exception itself and
+     * counts the event as lost.
+     */
     @Override
     public void handleEvent(Event event) {
-        if (TOPIC_LOGIN.equals(event.getTopic())) {
-            recordLogin(event);
-        } else if (TOPIC_LOGOUT.equals(event.getTopic())) {
-            recordLogout(event);
+        try {
+            if (TOPIC_LOGIN.equals(event.getTopic())) {
+                recordLogin(event);
+            } else if (TOPIC_LOGOUT.equals(event.getTopic())) {
+                recordLogout(event);
+            }
+        } catch (RuntimeException e) {
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record a login or a logout in the security event log: the event is counted as lost", e);
         }
     }
 
@@ -101,7 +114,7 @@ public class LoginEventHandler implements EventHandler {
     private SecurityEvent.Builder newEvent(String eventType, HttpServletRequest request) {
         SecurityEvent.Builder builder = SecurityEvent.builder(eventType, EventNames.CATEGORY_AUTHENTICATION, EventNames.SOURCE_CORE);
         if (request != null) {
-            builder.sourceIp(ClientIpResolver.resolve(request, eventLog.settings()))
+            builder.sourceIp(ClientIpResolver.resolveSafely(request, eventLog.settings()))
                     .sessionRef(SessionRef.of(request))
                     .context(EventNames.CONTEXT_REQUEST);
         }

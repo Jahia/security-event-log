@@ -12,12 +12,55 @@ final class MappedChange {
     private final JcrEventMapper.Kind kind;
     private final String nodePath;
     private final boolean nodeExists;
+    private final String eventType;
+    private boolean roleToVerify;
+    private String nameClaim;
 
-    MappedChange(SecurityEvent.Builder event, JcrEventMapper.Kind kind, String nodePath, boolean nodeExists) {
+    MappedChange(SecurityEvent.Builder event, String eventType, JcrEventMapper.Kind kind, String nodePath, boolean nodeExists) {
         this.event = event;
+        this.eventType = eventType;
         this.kind = kind;
         this.nodePath = nodePath;
         this.nodeExists = nodeExists;
+    }
+
+    /** @return the type of the event, as the line gives it */
+    String getEventType() {
+        return eventType;
+    }
+
+    /**
+     * @return true when only a child node gives this update of a role: nothing in the save says that
+     *         the node at {@link #getNodePath()} is a role, so the listener must check it
+     */
+    boolean isRoleToVerify() {
+        return roleToVerify;
+    }
+
+    /** Asks the listener to check that the node is a role before it records the event. */
+    MappedChange verifyRole() {
+        roleToVerify = true;
+        return this;
+    }
+
+    /**
+     * @return what the name of the node says about its principal, or null when the name says nothing.
+     *         Jahia applies the properties of the node and not its name, so the listener compares the two.
+     */
+    String getNameClaim() {
+        return nameClaim;
+    }
+
+    /** Keeps what the name of the node says about its principal. */
+    MappedChange nameClaim(String claim) {
+        nameClaim = claim;
+        return this;
+    }
+
+    /** Says that one save removed the node and added it again: the new node can hold other content. */
+    MappedChange replaced() {
+        event.detail(JcrEventMapper.DETAIL_REPLACED, "true");
+        return this;
     }
 
     SecurityEvent.Builder getEvent() {
@@ -46,7 +89,7 @@ final class MappedChange {
 
     /** Names the properties that changed, in alphabetical order. The values are never recorded. */
     MappedChange properties(Set<String> properties) {
-        event.detail("properties", String.join(",", new TreeSet<>(properties)));
+        event.detailList("properties", new TreeSet<>(properties));
         return this;
     }
 }

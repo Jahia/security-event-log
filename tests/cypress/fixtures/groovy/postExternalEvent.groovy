@@ -4,7 +4,7 @@
 org.jahia.osgi.FrameworkService.sendEvent("org/jahia/community/security/audit/EVENT_TYPE", [
         actor     : "ACTOR_NAME",
         target    : "TARGET_NAME",
-        outcome   : "denied",
+        outcome   : "OUTCOME_VALUE",
         reason    : "cypress",
         path      : "/cms/reset?code=QUERY_VALUE",
         sessionRef: "RAW_SESSION_ID",

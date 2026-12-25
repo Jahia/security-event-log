@@ -19,6 +19,7 @@ import javax.servlet.http.HttpSession;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -125,8 +126,9 @@ public class CollectorsTest {
         assertFalse(event.getDetail().containsKey("password"));
         assertFalse(event.getDetail().containsValue("hunter2"));
         assertFalse(event.getDetail().containsValue("abc"));
-        String ignored = event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED);
-        assertTrue(ignored, ignored.contains("password") && ignored.contains("accessToken"));
+        List<String> ignored = event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED);
+        assertTrue(ignored.toString(), ignored.contains("password") && ignored.contains("accessToken"));
+        assertFalse(event.getDetail().containsKey(ExternalEventHandler.DETAIL_IGNORED));
     }
 
     @Test
@@ -141,9 +143,9 @@ public class CollectorsTest {
         SecurityEvent event = log.single();
         String receivedAt = event.getDetail().get(ExternalEventHandler.DETAIL_RECEIVED_AT);
         assertTrue(receivedAt, Instant.parse(receivedAt).isAfter(Instant.parse("2026-01-01T00:00:00Z")));
-        String ignored = event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED);
-        assertTrue(ignored, ignored.contains("receivedAt") && ignored.contains("ignoredProperties"));
-        assertFalse(ignored, ignored.contains("nothing"));
+        List<String> ignored = event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED);
+        assertTrue(ignored.toString(), ignored.contains("receivedAt") && ignored.contains("ignoredProperties"));
+        assertFalse(ignored.toString(), ignored.contains("nothing"));
     }
 
     @Test
@@ -158,7 +160,7 @@ public class CollectorsTest {
 
             SecurityEvent event = log.single();
             assertNull(extreme, event.getTimestamp());
-            assertEquals(extreme, "timestamp", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+            assertEquals(extreme, List.of("timestamp"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
             assertFalse(extreme, event.getDetail().containsKey(ExternalEventHandler.DETAIL_RECEIVED_AT));
         }
     }
@@ -190,10 +192,63 @@ public class CollectorsTest {
         SecurityEvent event = log.single();
         assertNull(event.getActor());
         assertNull(event.getTimestamp());
-        assertEquals(Outcome.SUCCESS, event.getOutcome());
+        // The producer says itself that it does not know the result: nothing is ignored here.
+        assertEquals(Outcome.UNKNOWN, event.getOutcome());
         // A time that is not used is named too: the line then has the time of its arrival.
-        assertEquals("timestamp,request", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
-        assertEquals(1, event.getDetail().size());
+        assertEquals(List.of("timestamp", "request"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
+        assertTrue(event.getDetail().isEmpty());
+    }
+
+    @Test
+    public void recordsAnOutcomeThatItDoesNotKnowAsUnknownAndNeverAsASuccess() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("outcome", "Refused");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.UNKNOWN, event.getOutcome());
+        assertEquals("Refused", event.getDetail().get(ExternalEventHandler.DETAIL_OUTCOME_RAW));
+        assertEquals(List.of("outcome"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
+    }
+
+    @Test
+    public void recordsAnOutcomeThatIsNoTextAsUnknown() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("outcome", new StringBuilder("denied"));
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.UNKNOWN, event.getOutcome());
+        assertFalse(event.getDetail().containsKey(ExternalEventHandler.DETAIL_OUTCOME_RAW));
+        assertEquals(List.of("outcome"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
+    }
+
+    @Test
+    public void cutsALongOutcomeThatItDoesNotKnowAndSaysSo() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("outcome", "o".repeat(ExternalEventHandler.MAX_OUTCOME_LENGTH + 1));
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals("o".repeat(ExternalEventHandler.MAX_OUTCOME_LENGTH), event.getDetail().get(ExternalEventHandler.DETAIL_OUTCOME_RAW));
+        assertTrue(event.getTruncated().contains("detail." + ExternalEventHandler.DETAIL_OUTCOME_RAW));
+    }
+
+    @Test
+    public void keepsItsOwnTextOfAnOutcomeWhenAProducerSendsOne() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("outcome", "denied");
+        properties.put("outcomeRaw", "success");
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", properties));
+
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.DENIED, event.getOutcome());
+        assertFalse(event.getDetail().containsKey(ExternalEventHandler.DETAIL_OUTCOME_RAW));
+        assertEquals(List.of("outcomeRaw"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
     }
 
     @Test
@@ -205,7 +260,7 @@ public class CollectorsTest {
 
         SecurityEvent event = log.single();
         assertNull(event.getSessionRef());
-        assertEquals("sessionRef", event.getDetail().get(ExternalEventHandler.DETAIL_IGNORED));
+        assertEquals(List.of("sessionRef"), event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
         assertFalse(event.getDetail().containsValue("A1B2C3D4E5F60718293A4B5C6D7E8F90"));
     }
 
@@ -234,7 +289,9 @@ public class CollectorsTest {
 
         externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "BIG_EVENT", properties));
 
-        assertEquals(ExternalEventHandler.MAX_DETAIL_FIELDS + 1, log.single().getDetail().size());
+        assertEquals(ExternalEventHandler.MAX_DETAIL_FIELDS, log.single().getDetail().size());
+        // The five other fields are named, and the line keeps no value of them.
+        assertEquals(5, log.single().getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED).size());
     }
 
     @Test
@@ -293,6 +350,76 @@ public class CollectorsTest {
 
         assertEquals("bob", log.single().getActor());
         assertNull(log.single().getSourceIp());
+    }
+
+    @Test
+    public void countsALoginThatItCannotRecordAndNeverFailsTheSender() {
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenThrow(new IllegalStateException("test: the user cannot be read"));
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("user", user);
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, properties));
+
+        assertTrue(log.events().isEmpty());
+        assertEquals(1, log.losses());
+    }
+
+    @Test
+    public void recordsALoginWithTheConnectionAddressWhenTheHeaderOfTheProxyCannotBeRead() {
+        log.configure(Map.of("clientIpHeader", "X-Forwarded-For", "trustedProxies", "198.51.100.5"));
+        HttpServletRequest request = request("198.51.100.5");
+        when(request.getHeaders("X-Forwarded-For")).thenThrow(new IllegalStateException("test: the request is recycled"));
+        AuthValveContext authContext = mock(AuthValveContext.class);
+        when(authContext.getRequest()).thenReturn(request);
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn("bob");
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("user", user);
+        properties.put("authContext", authContext);
+
+        loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, properties));
+
+        assertEquals("bob", log.single().getActor());
+        assertEquals("198.51.100.5", log.single().getSourceIp());
+        assertEquals(0, log.losses());
+    }
+
+    @Test
+    public void countsAnEventOfAnotherModuleThatItCannotRecord() {
+        Event event = mock(Event.class);
+        when(event.getTopic()).thenReturn(EXTERNAL_TOPIC + "MFA_RESET");
+        when(event.getProperty(org.mockito.ArgumentMatchers.anyString())).thenThrow(new IllegalStateException("test"));
+
+        externalHandler().handleEvent(event);
+
+        assertTrue(log.events().isEmpty());
+        assertEquals(1, log.losses());
+    }
+
+    @Test
+    public void countsAChangeOfABundleThatItCannotRecord() {
+        Bundle bundle = mock(Bundle.class);
+        when(bundle.getHeaders()).thenThrow(new IllegalStateException("test: the bundle cannot be read"));
+
+        bundleCollector(true).bundleChanged(new BundleEvent(BundleEvent.STARTED, bundle));
+
+        assertTrue(log.events().isEmpty());
+        assertEquals(1, log.losses());
+    }
+
+    @Test
+    public void countsAChangeOfAConfigurationThatItCannotRecord() {
+        ConfigurationCollector collector = new ConfigurationCollector();
+        collector.setEventLog(log);
+        ConfigurationEvent updated = mock(ConfigurationEvent.class);
+        when(updated.getType()).thenReturn(ConfigurationEvent.CM_UPDATED);
+        when(updated.getPid()).thenThrow(new IllegalStateException("test"));
+
+        collector.configurationEvent(updated);
+
+        assertTrue(log.events().isEmpty());
+        assertEquals(1, log.losses());
     }
 
     @Test

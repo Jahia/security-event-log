@@ -13,8 +13,8 @@ Each spec does an action, then reads the log file of the module and looks for th
 
 | Spec | Events |
 | --- | --- |
-| `01-loginEvents.cy.ts` | `LOGIN_FAILURE` for a wrong password, for an unknown user and for Basic credentials. `LOGIN_SUCCESS` and `LOGOUT` of a user who is not an administrator. |
-| `02-accountEvents.cy.ts` | `USER_CREATED`, `USER_UPDATED`, `USER_DELETED`, `GROUP_CREATED`, `GROUP_MEMBER_ADDED`, `ACL_ENTRY_ADDED` and `ACL_ENTRY_REMOVED`. |
+| `01-loginEvents.cy.ts` | `LOGIN_FAILURE` for a wrong password, for an unknown user and for Basic credentials, also on a request that signs in with the form. `LOGIN_SUCCESS` and `LOGOUT` of a user who is not an administrator. |
+| `02-accountEvents.cy.ts` | `USER_CREATED`, `USER_UPDATED`, `USER_DELETED`, `GROUP_CREATED`, `GROUP_MEMBER_ADDED`, `ACL_ENTRY_ADDED` and `ACL_ENTRY_REMOVED`. One test writes a member node and an entry whose names say another principal, and a group below the node of a user. |
 | `03-privilegedToolEvents.cy.ts` | `PROVISIONING_API_CALL` and `GROOVY_CONSOLE_EXECUTION`, with the outcomes `success` and `denied`. |
 | `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
 | `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
@@ -73,7 +73,7 @@ Do not push the Cypress image to a registry, and do not share it.
 | `JAHIA_URL` | `http://localhost:8080` | The URL of Jahia, for Cypress in Docker and for Cypress on your machine. |
 | `JAHIA_PORT` | `8080` | The port of your machine for Jahia. Docker opens it on `127.0.0.1` only. |
 | `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. Docker opens it on `127.0.0.1` only. |
-| `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only. |
+| `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only: the scripts of `@jahia/cypress` print it in the output of a run. |
 | `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
 
 The Cypress container uses the network of the Jahia container, so Jahia is at `localhost:8080`

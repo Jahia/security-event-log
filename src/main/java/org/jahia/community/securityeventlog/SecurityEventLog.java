@@ -13,6 +13,13 @@ public interface SecurityEventLog {
      */
     void recordEvent(SecurityEvent event);
 
+    /**
+     * Counts one event that a collector saw and could not give to {@link #recordEvent(SecurityEvent)}.
+     * The log reports the count in an AUDIT_EVENTS_LOST event, so no loss is silent. The call does
+     * nothing when the log records nothing.
+     */
+    void recordLoss();
+
     /** @return the settings in force; never null */
     Settings settings();
 }

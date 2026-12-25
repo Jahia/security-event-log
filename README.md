@@ -36,7 +36,8 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-1.0.1-SNAPSHOT.jar`. It
+The build writes the JAR in `target/`, for example `target/security-event-log-2.0.1-SNAPSHOT.jar`. The build
+fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
 The workflow `.github/workflows/on-merge.yml` sends this SBOM to OWASP Dependency-Track on each push
 to `main`.
@@ -48,7 +49,7 @@ Each event is one line of JSON. This example shows one event on several lines to
 ```json
 {
   "timestamp": "2026-12-23T20:45:38.412Z",
-  "schemaVersion": "1.0",
+  "schemaVersion": "2.0",
   "eventId": "786d496c-285b-4c5c-b91b-06a14170a4df",
   "eventType": "ACL_ENTRY_ADDED",
   "category": "access-control",
@@ -61,7 +62,7 @@ Each event is one line of JSON. This example shows one event on several lines to
   "node": "dx-56c0cf32-d815-47ab-8e6f-0379027c36ce",
   "source": "jcr",
   "context": "request",
-  "detail": {"entry": "GRANT_u_alice", "aceType": "GRANT", "principalType": "user", "roles": "editor"}
+  "detail": {"entry": "GRANT_u_alice", "aceType": "GRANT", "principalType": "user", "roles": ["editor"]}
 }
 ```
 
@@ -72,11 +73,11 @@ The fields always come in the order of this table. A field that has no value is 
 | Field | Content |
 | -- | -- |
 | `timestamp` | The time of the event in UTC, in the ISO 8601 format with milliseconds. |
-| `schemaVersion` | The version of this format, `1.0`. |
+| `schemaVersion` | The version of this format, `2.0`. [The versions of the format](#the-versions-of-the-format) lists the changes. |
 | `eventId` | A random UUID, which identifies the line. |
 | `eventType` | The type of the event, in capital letters, as in [The events](#the-events). |
 | `category` | The group of the event type, for example `authentication` or `access-control`. |
-| `outcome` | `success`, `failure` or `denied`. |
+| `outcome` | `success`, `failure`, `denied` or `unknown`. Only an event of another module can have the value `unknown`. |
 | `actor` | The name of the user who did the action. A guest has no `actor`. |
 | `effectiveUser` | The user whose rights the actor used, when the actor was elevated to another user. |
 | `target` | The object of the action: for example a user name, a group name, a role name, a module name or a configuration PID. |
@@ -88,7 +89,8 @@ The fields always come in the order of this table. A field that has no value is 
 | `context` | `request` when the event occurred in an HTTP request, `background` in other cases. |
 | `reason` | A short code that explains a failure or a refusal. |
 | `sessionRef` | The SHA-256 hash of the HTTP session identifier, in hexadecimal. |
-| `detail` | An object of text fields that are specific to the event type. |
+| `detail` | An object of fields that are specific to the event type. A field is a text or a list of texts. |
+| `truncated` | The list of the fields that the module cut, for example `["target", "detail.member"]`. The line has this field only when the module cut a value. |
 
 The `sessionRef` value is the same hash that Jahia writes in `jahia_access.log`, so you can join the
 two files. The session identifier itself is never written.
@@ -106,9 +108,30 @@ The `source` field has one of these values:
 | `security-event-log` | The module itself. |
 
 Each line contains only printable ASCII characters. The module writes every other character as a
-`\uXXXX` escape. The module cuts a value at 512 characters and adds `(+N)`, where N is the number
-of characters that it removed. A strict JSON parser refuses half of a surrogate pair that has no
-other half. The module writes `\ufffd` in place of such a half.
+`\uXXXX` escape. A strict JSON parser refuses half of a surrogate pair that has no other half. The
+module writes `\ufffd` in place of such a half.
+
+The module cuts a text at 512 characters. It writes a list of the `detail` object as a JSON array,
+so an item can contain a comma. A list has at most 64 items and at most 2048 characters. When the
+module cuts a text or a list, the `truncated` field names the field. The module adds no mark to a
+value that it cut, because a client could write the same mark in a value of its own.
+
+### The versions of the format
+
+Version `2.0` is the format of module version 2.0.0. It changed these parts of version `1.0`:
+
+- A list of the `detail` object is a JSON array. In version `1.0`, it was one text with commas.
+  The lists are `roles`, `properties`, `externalPermissions` and `ignoredProperties`.
+- A value that the module cut no longer ends with `(+N)`. The `truncated` field names it.
+- The `outcome` field can have the value `unknown`.
+- A `LOGIN_FAILURE` event of an `Authorization` header can have the reason `not_authenticated`,
+  and a `target` field.
+- A `detail` object can have the fields `derived`, `replaced`, `outcomeRaw`, `nameMismatch`,
+  `memberNode`, `principalVerified`, `insideUserNode` and `roleVerified`.
+- The fields of a member of a group and of an access control entry come from the properties of
+  the node. In version `1.0`, they came from the name of the node.
+- The event type `GROUP_MEMBER_CHANGED` is new.
+- One request can give two authentication events.
 
 ## The events
 
@@ -120,16 +143,34 @@ directly. Every event also supports controls 8.15 (Logging) and 8.16 (Monitoring
 | Event type | When the module records it | Control |
 | -- | -- | -- |
 | `LOGIN_SUCCESS` | Jahia authenticated a user and opened a session. | 8.5 Secure authentication |
-| `LOGIN_FAILURE` | Jahia rejected a login form, or rejected the credentials of an `Authorization` header. | 8.5 Secure authentication |
+| `LOGIN_FAILURE` | Jahia rejected a login form, or a request with an `Authorization` header did not get the user of the header. | 8.5 Secure authentication |
 | `LOGOUT` | A user used the logout URL of Jahia. | 8.5 Secure authentication |
 
 A `LOGIN_FAILURE` event of a login form has one of these `reason` values: `bad_password`,
 `unknown_user`, `account_locked` or `logged_in_users_limit_reached`. Its `target` field is the user
-name that the client sent, and nothing proves that this account exists. A `LOGIN_FAILURE` event of
-an `Authorization` header has the reason `credentials_rejected` and no user name. Its
-`detail.method` field is the name of the scheme when the scheme is `basic`, `bearer`, `digest`,
-`negotiate`, `ntlm` or `apitoken`. For every other header, the field is `other`. The module writes
-no other part of the header.
+name that the client sent, and nothing proves that this account exists.
+
+A `LOGIN_FAILURE` event of an `Authorization` header has one of two `reason` values:
+
+- `credentials_rejected`: the header starts with `Basic` and a space, and the request did not end
+  as the user of the header. The Basic valve of Jahia 8.2.3 reads such a header. The
+  `detail.method` field is `basic`, and the `target` field is the user name of the header. A
+  session or a login form can give the request another user. The module records the event in that
+  case too, and `actor` is the user of the request. The module compares the two names without the
+  case of the letters, because a user directory can accept a name in another case.
+- `not_authenticated`: the header is another one, and the request ended with no user. The module
+  does not know whether a part of Jahia read the header. The line therefore does not say that
+  Jahia rejected a credential. The `detail.method` field is the name of the scheme when the scheme
+  is `basic`, `bearer`, `digest`, `negotiate`, `ntlm` or `apitoken`. For every other header, the
+  field is `other`.
+
+One request can carry a login form and an `Authorization` header, and the valves of Jahia read the
+two. The module then records the two results. Such a request can give two `LOGIN_FAILURE` events,
+or one `LOGIN_SUCCESS` event and one `LOGIN_FAILURE` event.
+
+The module decodes a `Basic` header only to read its user name. It never keeps or writes the
+password, and it writes no other part of a header. [Limits](#limits) lists the rejected credentials
+that give no event.
 
 ### Users, groups and API tokens
 
@@ -140,8 +181,50 @@ no other part of the header.
 | `USER_PASSWORD_CHANGED` | The password of an existing user changed. | 5.17 Authentication information |
 | `USER_LOCK_CHANGED` | An account was locked or unlocked. The field `detail.locked` gives the new state. | 5.18 Access rights |
 | `GROUP_CREATED`, `GROUP_DELETED`, `GROUP_UPDATED` | A group was added, removed or changed. | 5.18 Access rights |
-| `GROUP_MEMBER_ADDED`, `GROUP_MEMBER_REMOVED` | A member joined or left a group. The field `detail.member` gives the path of the member. | 5.18 Access rights |
+| `GROUP_MEMBER_ADDED`, `GROUP_MEMBER_REMOVED`, `GROUP_MEMBER_CHANGED` | A member joined or left a group, or a member node got the reference of another user or group. The field `detail.member` gives the path of the member. | 5.18 Access rights |
 | `API_TOKEN_CREATED`, `API_TOKEN_DELETED`, `API_TOKEN_UPDATED` | A personal API token of a user was added, removed or changed. The field `detail.tokenName` gives its name. | 5.17 Authentication information |
+
+One save can remove a node and add a node at the same path. The new node can hold other content,
+so the event has `detail.replaced` set to `true`. For a user, the module then records
+`USER_PASSWORD_CHANGED`, `USER_LOCK_CHANGED` and `USER_UPDATED`. For a member of a group, it
+records `GROUP_MEMBER_ADDED`.
+
+The module also records a node whose type extends one of the types of these tables, for example a
+role type that a module defines.
+
+A change that only gives a node a new place among the nodes of its parent gives no event.
+
+#### The name of a node and its properties
+
+Jahia reads the member of a group from the reference of the member node. It reads the user or the
+group of an access control entry, and the type of the entry, from the properties of the entry.
+Jahia never reads them from the name of the node, and a user who can write such a node can give it
+any name. The module therefore reads the same properties:
+
+- For a member node that exists, `detail.member` is the path of the user or of the group that the
+  reference names. Jahia puts a member node at the path of its member. When the node is at
+  another path, the event has `detail.nameMismatch` set to `true`, and `detail.memberNode` gives
+  the path that the node has.
+- For an entry that exists, `target`, `detail.principalType` and `detail.aceType` come from the
+  properties. When the name of the entry says another thing, the event has `detail.nameMismatch`
+  set to `true`. The field `detail.entry` always gives the name of the node.
+- When the module cannot read the properties of a node that exists, the line gives what the name
+  says. The line then has `detail.principalVerified` set to `false`.
+- For a node that the save removed, the module can read only the name. The line of the removal
+  therefore gives what the name says. Compare its `detail.member` with the `detail.memberNode` of
+  an earlier line, or its `detail.entry` with the `detail.entry` of an earlier line.
+
+Jahia gives the members of a path to the group before the first `j:members` folder of the path.
+The module names the same group.
+
+#### A node below the node of a user
+
+Each user can write below their own node. A user can therefore create there a node with the type
+of a group, of a user or of a role. The user chooses its name, for example `administrators`. Jahia
+does not use such a node as a group, a user or a role.
+
+The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path` and `actor` fields show where the node is and who
+wrote it. An alert rule on a group name must ignore a line with this field, or must test `path`.
 
 ### Roles and access rights
 
@@ -153,7 +236,22 @@ no other part of the header.
 | `ROLE_CREATED`, `ROLE_DELETED`, `ROLE_UPDATED` | The definition of a role was added, removed or changed. A change of the external permissions of a role is a `ROLE_UPDATED` event, and the field `detail.externalPermissions` gives their names. | 8.2 Privileged access rights |
 
 For an access control entry, `path` is the node that the entry protects and `target` is the user or
-the group. The `detail` object gives the type of the entry (`GRANT` or `DENY`) and its roles.
+the group. The `detail` object gives the type of the entry (`GRANT` or `DENY`), and the list
+`detail.roles` gives its roles.
+
+Jahia makes some entries from the real ones, to apply the external permissions of a role. The
+module records a change of such an entry too, with `detail.derived` set to `true`. One grant of a
+role with external permissions therefore gives more than one line. The line of such an entry that
+a save removed has no `target`, because only its properties name the user or the group.
+
+The field `detail.derived` is the node type of the entry, and it does not prove that Jahia made
+the entry. A user who can change the access rights of a node can write an entry of that type, so
+do not filter these lines out.
+
+The module records `ROLE_UPDATED` for a change of external permissions only when the node above
+them is a role. When the module cannot check that node, it records the event with
+`detail.roleVerified` set to `false`. The repository gives the same answer for a node that does
+not exist and for a node that the session cannot read.
 
 ### Modules, configurations and administration endpoints
 
@@ -194,7 +292,7 @@ The module does not write a password, a token, a session identifier, a cookie or
 - The module reads the PID of an OSGi configuration, and it does not read the properties of the
   configuration.
 - The module reads the method, the path and the status of an HTTP request. It never writes the
-  body of a request. It reads a parameter or a header of a request only in these four cases:
+  body of a request. It reads a parameter or a header of a request only in these five cases:
   - The `username` parameter of a login form that Jahia rejected. The value goes to the `target`
     field.
   - The parameter that a rule of `watchedRequests` names. The module compares its value with the
@@ -202,6 +300,9 @@ The module does not write a password, a token, a session identifier, a cookie or
   - The header that `clientIpHeader` names, when the connection comes from a trusted proxy.
   - The first word of the `Authorization` header, to find the name of the scheme. The module
     writes that word only when it is in a fixed list of schemes.
+  - The user name of an `Authorization` header that starts with `Basic`. The module compares the
+    name with the user of the request. The name goes to the `target` field of a failed login. The
+    module clears the decoded header from memory, and the password never becomes a text.
 - The module cuts the user name of a failed login at 100 characters.
 - For an event of another module, the module drops a `detail` field whose name can be the name of
   a secret. [Names of secrets](#names-of-secrets) gives the rule.
@@ -376,13 +477,17 @@ void recordFactorReset(String administrator, String user, String clientAddress) 
 }
 ```
 
-The contract of the topic is version 1.0, and it has these rules:
+The contract of the topic is version 1.1, and it has these rules:
 
 - The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
   with a letter. The module refuses a type that starts with `AUDIT_`.
 - These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
   `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
-- The `outcome` value is `success`, `failure` or `denied`. The default is `success`.
+- The `outcome` value is `success`, `failure` or `denied`. An event with no `outcome` has the
+  outcome `success`. For every other value, the line has the outcome `unknown`, and
+  `detail.ignoredProperties` lists `outcome`. When that value is a text, `detail.outcomeRaw` gives
+  its first 64 characters. Version 1.0 of the contract recorded such an event as a success. The
+  module does not test that text for a secret, so never put a secret in `outcome`.
 - The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
   time at which Security Event Log received the event. When the event gives a `timestamp`, the field
   `detail.receivedAt` gives the time of reception. The module ignores a `timestamp` that is not
@@ -397,11 +502,11 @@ The contract of the topic is version 1.0, and it has these rules:
   starts with `event.`, `service.` or `bundle.`.
 - A property value is a `String`, a `Number` or a `Boolean`. The module ignores a value of another
   type, and it never calls `toString()` on an object.
-- The names `receivedAt` and `ignoredProperties` belong to the module. The module ignores a
-  property that has one of these names.
+- The names `receivedAt`, `ignoredProperties` and `outcomeRaw` belong to the module. The module
+  ignores a property that has one of these names.
 - The module ignores a property whose name can be the name of a secret, as
   [Names of secrets](#names-of-secrets) describes.
-- The field `detail.ignoredProperties` lists the names of the properties that the module ignored
+- The list `detail.ignoredProperties` gives the names of the properties that the module ignored
   for one of these reasons.
 
 Use `postEvent`, which is asynchronous, so that the log never slows the module that posts. The
@@ -435,10 +540,28 @@ that the module could not link to an HTTP request: examine it.
   an error in the log of Jahia. From then on, it counts each event as lost, until the module
   starts again or its configuration changes. The count of lost events is then incomplete. It does
   not include the lines that waited, and the file gets no report of the later losses.
+- **Lost events.** A collector that cannot read or build an event counts it as lost, and the
+  `AUDIT_EVENTS_LOST` event includes it. The count can be higher than the number of lost events.
+  When the module cannot read the changes of one save of the repository, it counts each change of
+  the save. When the configuration changes, the old writer has 5 seconds to write the lines that
+  wait. The new writer reports the lines that still waited after that time. A line whose write is
+  still blocked one second later is in no count.
+- **Authorization headers.** Three rejected credentials give no `LOGIN_FAILURE` event. The first
+  is a wrong `Basic` password for the user that the session of the request already has: the
+  request ends as that user. The module compares the two names without the case of the letters,
+  so this case includes an account whose name differs only by the case. The second is a header of another scheme, for example a personal API
+  token, on a request that ends with a user. The third is a `Basic` header that names a user with
+  the text ` impersonator `, on a request that ends with a user. The module expects that the Basic
+  valve of Jahia is active, as it is by default.
+- **Basic header of a proxy.** Some front proxies ask for a `Basic` credential of their own and
+  send the header on to Jahia. Jahia rejects that credential, because the account is not a Jahia
+  user. Each request of a user with a session then gives a `LOGIN_FAILURE` event. Configure the
+  proxy so that it removes its `Authorization` header before it sends the request to Jahia.
 - **Writer start.** A change of the configuration creates a new writer thread. If the thread cannot
   start, for example because the system cannot create a thread, the module accepts events that
-  nobody writes. These events are lost, until the next change of the configuration or the next
-  start of the module. The module writes no error of its own for this case.
+  nobody writes. These events are lost. The module counts them at the next change of the
+  configuration, and the new writer reports them. The module writes no error of its own for this
+  case.
 - **Names of secrets.** The rule of [Names of secrets](#names-of-secrets) uses lists, and a list can
   never be complete. Some names of one word and some synonyms still pass, for example
   `currentpass`, `pswd`, `creds` and `privKey`. The module that posts an event stays responsible:
@@ -448,15 +571,17 @@ that the module could not link to an HTTP request: examine it.
 - **Login events.** The `LOGIN_SUCCESS` and `LOGOUT` events depend on the Jahia properties
   `fireLoginEvent` and `fireLogoutEvent`, which are `true` by default.
 - **System sessions.** Jahia makes some changes with a system session, for example the removal of
-  a user. The event then has `detail.jcrSession` set to `system`. Its `actor` is the user of the
-  HTTP request, or `system` when the change did not occur in a request.
+  a user. The event then has `detail.jcrSession` set to `system`. Its `actor` is the user that the
+  session names. When the session names no user, `actor` is the user of the HTTP request, or
+  `system` when the change did not occur in a request.
 - **Workspace.** The module observes the `default` workspace of the JCR repository.
 - **Cluster.** A Jahia node records the changes that it made itself. The node does not record a
   change that another node made, because the other node records that change in its own file.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
-  attributes of `jahia-sudo`. Outside a request, it reads the logging key `sudo`. No test
+  attributes of `jahia-sudo`. Outside a request, an event has no real user. The module does not
+  read the logging key `sudo`, because a user name can contain the separator of that key. No test
   covers this case with `jahia-sudo` installed.
 - **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
   request that Jahia authenticates at that moment can run one authentication valve twice.
@@ -465,10 +590,10 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 198 tests, and JaCoCo reports a
-line coverage of 96.9 %.
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 275 tests, and JaCoCo reports a
+line coverage of 96.3 %.
 
-The folder `tests` contains an end-to-end suite of 23 Cypress tests, which uses the `@jahia/cypress`
+The folder `tests` contains an end-to-end suite of 29 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
 for the event. Three specs act as a user who is not `root`. [`tests/README.md`](tests/README.md)
 gives the commands.
@@ -479,7 +604,7 @@ users, changes their rights, calls the administration endpoints and removes the 
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
 The Cypress suite passed on Jahia 8.2.3.12 on a standalone node. The lab scenario passed there on an
-earlier build of 1.0.0, before the last fixes. No test covers a cluster, a single sign-on login, or the
+earlier build of 1.0.0, and nobody ran it on version 2.0.0. No test covers a cluster, a single sign-on login, or the
 rotation of the file on a real server. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
 
 ## Security and license

@@ -12,6 +12,8 @@ import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventConstants;
 import org.osgi.service.event.EventHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -27,29 +29,35 @@ import java.util.regex.Pattern;
  * <p>
  * Any bundle can post on the topic, so each line says that its source is "eventadmin". A property is
  * written only when it is a text, a number or a boolean: an object is never turned into text. A
- * property whose name says that it may hold a secret is left out, and the line names it.
+ * property whose name says that it may hold a secret is left out, and the line names it. An outcome
+ * that the module does not know is recorded as "unknown", and never as a success.
  */
 @Component(service = EventHandler.class, immediate = true,
         property = EventConstants.EVENT_TOPIC + "=" + EventNames.EXTERNAL_TOPIC_PREFIX + "*")
 public class ExternalEventHandler implements EventHandler {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ExternalEventHandler.class);
     static final int MAX_DETAIL_FIELDS = 20;
     static final String DETAIL_IGNORED = "ignoredProperties";
     static final String DETAIL_RECEIVED_AT = "receivedAt";
+    static final String DETAIL_OUTCOME_RAW = "outcomeRaw";
+    /** The longest text of an outcome that the module does not know and still writes. */
+    static final int MAX_OUTCOME_LENGTH = 64;
     /** The prefix of the events of the log itself. */
     static final String OWN_TYPE_PREFIX = "AUDIT_";
 
     private static final String PROP_SESSION_REF = "sessionRef";
     private static final String PROP_TIMESTAMP = "timestamp";
+    private static final String PROP_OUTCOME = "outcome";
     /** The detail fields that the module writes itself: a producer cannot give them. */
-    private static final Set<String> OWN_DETAIL_FIELDS = Set.of(DETAIL_IGNORED, DETAIL_RECEIVED_AT);
+    private static final Set<String> OWN_DETAIL_FIELDS = Set.of(DETAIL_IGNORED, DETAIL_RECEIVED_AT, DETAIL_OUTCOME_RAW);
     /** The first and the last time that a line can hold with a year of four digits. */
     private static final Instant MIN_TIMESTAMP = Instant.EPOCH;
     private static final Instant MAX_TIMESTAMP = Instant.parse("9999-12-31T23:59:59.999999999Z");
     private static final Pattern SHA_256_HEX = Pattern.compile("[0-9a-f]{64}");
 
     private static final Set<String> RESERVED = Set.of("actor", "effectiveUser", "target", "site", "path", "sourceIp",
-            "outcome", "reason", PROP_SESSION_REF, PROP_TIMESTAMP, "category");
+            PROP_OUTCOME, "reason", PROP_SESSION_REF, PROP_TIMESTAMP, "category");
     private static final String FRAMEWORK_PREFIX_EVENT = "event.";
     private static final String FRAMEWORK_PREFIX_SERVICE = "service.";
     private static final String FRAMEWORK_PREFIX_BUNDLE = "bundle.";
@@ -72,10 +80,17 @@ public class ExternalEventHandler implements EventHandler {
             // Another bundle must not write the events that tell the state of the log itself.
             return;
         }
-        List<String> ignored = new ArrayList<>();
-        SecurityEvent.Builder builder = reservedFields(event, eventType, ignored);
-        addDetail(event, builder, ignored);
-        eventLog.recordEvent(builder.build());
+        try {
+            List<String> ignored = new ArrayList<>();
+            SecurityEvent.Builder builder = reservedFields(event, eventType, ignored);
+            addDetail(event, builder, ignored);
+            eventLog.recordEvent(builder.build());
+        } catch (RuntimeException e) {
+            // The event admin service catches an exception of a handler: the event must be counted here.
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record an event of type {} of another module in the security event log: "
+                    + "the event is counted as lost", eventType, e);
+        }
     }
 
     private static SecurityEvent.Builder reservedFields(Event event, String eventType, List<String> ignored) {
@@ -105,11 +120,35 @@ public class ExternalEventHandler implements EventHandler {
             // The line has the time of its arrival, and says that it did not use the time of the producer.
             ignored.add(PROP_TIMESTAMP);
         }
-        Outcome outcome = Outcome.parse(text(event, "outcome"));
+        addOutcome(event, builder, ignored);
+        return builder;
+    }
+
+    /**
+     * An event with no outcome reports a success, as the contract of the topic says. An outcome that
+     * names none of the known results is another case: the producer reports something, such as
+     * "refused", and a line that says "success" would hide it. Such a line says "unknown", names the
+     * property as ignored, and gives the text of the producer.
+     */
+    private static void addOutcome(Event event, SecurityEvent.Builder builder, List<String> ignored) {
+        if (event.getProperty(PROP_OUTCOME) == null) {
+            return;
+        }
+        String given = text(event, PROP_OUTCOME);
+        Outcome outcome = Outcome.parse(given);
         if (outcome != null) {
             builder.outcome(outcome);
+            return;
         }
-        return builder;
+        builder.outcome(Outcome.UNKNOWN);
+        ignored.add(PROP_OUTCOME);
+        if (given != null) {
+            String kept = FieldCleaner.cut(given, MAX_OUTCOME_LENGTH);
+            builder.detail(DETAIL_OUTCOME_RAW, kept);
+            if (kept.length() != given.length()) {
+                builder.truncated("detail." + DETAIL_OUTCOME_RAW);
+            }
+        }
     }
 
     /** @return the path without what follows the first '?', ';' or '#': a query can hold a secret */
@@ -140,9 +179,7 @@ public class ExternalEventHandler implements EventHandler {
                 ignored.add(name);
             }
         }
-        if (!ignored.isEmpty()) {
-            builder.detail(DETAIL_IGNORED, String.join(",", ignored));
-        }
+        builder.detailList(DETAIL_IGNORED, ignored);
     }
 
     /** @return true when the module can write the property as a detail field of the line */

@@ -53,6 +53,7 @@ describe('Configuration, module and external events', () => {
             EVENT_TYPE: 'CYPRESS_EXTERNAL_EVENT',
             ACTOR_NAME: 'siem-cy-producer',
             TARGET_NAME: 'siem-cy-target',
+            OUTCOME_VALUE: 'denied',
             RAW_SESSION_ID: rawSession,
             SECRET_VALUE: secret,
             QUERY_VALUE: query
@@ -68,8 +69,8 @@ describe('Configuration, module and external events', () => {
             sessionRef: null,
             'detail.factor': 'totp'
         }).then(event => {
-            const ignored = String(event.detail.ignoredProperties).split(',');
-            expect(ignored).to.include.members(['sessionRef', 'password', 'request']);
+            // A list of the detail is a JSON array, so a name with a comma stays one name.
+            expect(event.detail.ignoredProperties).to.be.an('array').that.includes.members(['sessionRef', 'password', 'request']);
         });
         expectAbsentFromLog({
             'the secret of the event': secret,
@@ -78,11 +79,53 @@ describe('Configuration, module and external events', () => {
         });
     });
 
+    it('records an outcome that the contract does not know as unknown, and never as a success', () => {
+        cy.executeGroovy('groovy/postExternalEvent.groovy', {
+            EVENT_TYPE: 'CYPRESS_ODD_OUTCOME',
+            ACTOR_NAME: 'siem-cy-producer',
+            TARGET_NAME: 'siem-cy-target',
+            OUTCOME_VALUE: 'blocked',
+            RAW_SESSION_ID: 'none',
+            SECRET_VALUE: 'none',
+            QUERY_VALUE: 'none'
+        });
+
+        findEvent(start, {
+            eventType: 'CYPRESS_ODD_OUTCOME',
+            outcome: 'unknown',
+            'detail.outcomeRaw': 'blocked'
+        }).then(event => {
+            expect(event.detail.ignoredProperties).to.include('outcome');
+        });
+    });
+
+    it('names in the last field of the line the field that it cut, and adds no mark to the value', () => {
+        const maxLength = 512;
+        const longTarget = 'T'.repeat(maxLength + 88);
+
+        cy.executeGroovy('groovy/postExternalEvent.groovy', {
+            EVENT_TYPE: 'CYPRESS_LONG_VALUE',
+            ACTOR_NAME: 'siem-cy-producer',
+            TARGET_NAME: longTarget,
+            OUTCOME_VALUE: 'success',
+            RAW_SESSION_ID: 'none',
+            SECRET_VALUE: 'none',
+            QUERY_VALUE: 'none'
+        });
+
+        findEvent(start, {eventType: 'CYPRESS_LONG_VALUE'}).then(event => {
+            expect(event.target).to.equal('T'.repeat(maxLength));
+            expect(event.truncated).to.deep.equal(['target']);
+            expect(Object.keys(event).pop(), 'last field of the line').to.equal('truncated');
+        });
+    });
+
     it('refuses an event of another module that takes a name of the log itself', () => {
         cy.executeGroovy('groovy/postExternalEvent.groovy', {
             EVENT_TYPE: 'AUDIT_LOG_STOPPED',
             ACTOR_NAME: 'siem-cy-forger',
             TARGET_NAME: 'siem-cy-target',
+            OUTCOME_VALUE: 'denied',
             RAW_SESSION_ID: 'none',
             SECRET_VALUE: 'none',
             QUERY_VALUE: 'none'
@@ -92,6 +135,7 @@ describe('Configuration, module and external events', () => {
             EVENT_TYPE: 'CYPRESS_AFTER_FORGERY',
             ACTOR_NAME: 'siem-cy-producer',
             TARGET_NAME: 'siem-cy-target',
+            OUTCOME_VALUE: 'denied',
             RAW_SESSION_ID: 'none',
             SECRET_VALUE: 'none',
             QUERY_VALUE: 'none'

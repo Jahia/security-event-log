@@ -63,7 +63,82 @@ describe('Login events', () => {
             log: false
         });
 
-        findEvent(start, {eventType: 'LOGIN_FAILURE', reason: 'credentials_rejected', 'detail.method': 'basic'});
+        findEvent(start, {
+            eventType: 'LOGIN_FAILURE',
+            reason: 'credentials_rejected',
+            target: user.username,
+            'detail.method': 'basic'
+        });
+        expectAbsentFromLog({'the wrong password': wrongPassword});
+    });
+
+    it('records a Basic credential that Jahia rejects on a request of a signed-in user who is not an administrator', () => {
+        cy.login(user.username, user.password);
+
+        // The session gives the request a user, so the request works. The Basic credential was still rejected.
+        cy.request({
+            method: 'POST',
+            url: '/modules/graphql',
+            auth: {user: unknownUser, pass: wrongPassword},
+            body: {query: '{__typename}'},
+            failOnStatusCode: false,
+            log: false
+        });
+
+        findEvent(start, {
+            eventType: 'LOGIN_FAILURE',
+            outcome: 'failure',
+            reason: 'credentials_rejected',
+            actor: user.username,
+            target: unknownUser,
+            'detail.method': 'basic'
+        });
+        expectAbsentFromLog({'the wrong password': wrongPassword});
+    });
+
+    it('records a Basic credential that Jahia rejects on a request that also signs in with the form', () => {
+        // The valves of Jahia read the header first, then the form. The module records the two results.
+        cy.request({
+            method: 'POST',
+            url: '/cms/login',
+            form: true,
+            auth: {user: unknownUser, pass: wrongPassword},
+            body: {username: user.username, password: user.password},
+            followRedirect: false,
+            failOnStatusCode: false,
+            log: false
+        });
+
+        findEvent(start, {
+            eventType: 'LOGIN_FAILURE',
+            reason: 'credentials_rejected',
+            actor: user.username,
+            target: unknownUser,
+            'detail.method': 'basic'
+        });
+        findEvent(start, {eventType: 'LOGIN_SUCCESS', actor: user.username});
+        expectAbsentFromLog({'the wrong password': wrongPassword});
+    });
+
+    it('says only that the request has no user for a header that the Basic valve of Jahia does not read', () => {
+        const token = randomSecret();
+
+        cy.request({
+            method: 'POST',
+            url: '/modules/graphql',
+            headers: {Authorization: `Bearer ${token}`},
+            body: {query: '{__typename}'},
+            failOnStatusCode: false,
+            log: false
+        });
+
+        findEvent(start, {
+            eventType: 'LOGIN_FAILURE',
+            reason: 'not_authenticated',
+            target: null,
+            'detail.method': 'bearer'
+        });
+        expectAbsentFromLog({'the token of the header': token});
     });
 
     it('records the login and the logout of a user who is not an administrator', () => {

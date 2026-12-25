@@ -86,7 +86,7 @@ public class RequestFilter extends AbstractServletFilter {
         String path = pathOf(request);
         // The parameters are read after the chain, so that Jahia reads the body of the request first.
         boolean mayBeWatched = settings.findWatched(request.getMethod(), path) != null;
-        RequestContext previous = RequestContext.open(request, clientIpOf(request, settings), null);
+        RequestContext previous = RequestContext.open(request, ClientIpResolver.resolveSafely(request, settings), null);
         boolean completed = false;
         try {
             chain.doFilter(servletRequest, servletResponse);
@@ -102,16 +102,6 @@ public class RequestFilter extends AbstractServletFilter {
         }
     }
 
-    /** A header that cannot be read must never fail the request: the address of the connection is used. */
-    private static String clientIpOf(HttpServletRequest request, Settings settings) {
-        try {
-            return ClientIpResolver.resolve(request, settings);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Cannot read the address of the client from the request: the address of the connection is used", e);
-            return request.getRemoteAddr();
-        }
-    }
-
     private void recordSafely(Settings settings, HttpServletRequest request, String path, int status) {
         try {
             WatchedRequest watched = settings.findWatched(request.getMethod(), path, request::getParameter);
@@ -120,7 +110,8 @@ public class RequestFilter extends AbstractServletFilter {
             }
         } catch (RuntimeException e) {
             // A failure of the log must never fail the request, or replace the exception of the request.
-            LOGGER.warn("Cannot record the request {} in the security event log", path, e);
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record the request {} in the security event log: the event is counted as lost", path, e);
         }
     }
 

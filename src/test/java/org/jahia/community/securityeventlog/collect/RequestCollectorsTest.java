@@ -222,6 +222,8 @@ public class RequestCollectorsTest {
 
         verify(chain).doFilter(request, response);
         assertNull(RequestContext.current());
+        // The event of the watched request is lost: the log must count it.
+        verify(broken).recordLoss();
     }
 
     @Test
@@ -311,7 +313,20 @@ public class RequestCollectorsTest {
 
         valve.invoke(authContext(request), mock(ValveContext.class));
 
-        assertEquals("x".repeat(100) + "(+200)", log.single().getTarget());
+        assertEquals("x".repeat(100), log.single().getTarget());
+        assertTrue(log.single().getTruncated().contains("target"));
+    }
+
+    @Test
+    public void keepsANameOfAFailedLoginThatEndsWithTheMarkerOfTheFirstFormat() throws PipelineException {
+        HttpServletRequest request = request("POST", "/cms", "/login");
+        when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.UNKNOWN_USER);
+        when(request.getParameter("username")).thenReturn("root(+3)");
+
+        valve.invoke(authContext(request), mock(ValveContext.class));
+
+        assertEquals("root(+3)", log.single().getTarget());
+        assertTrue(log.single().getTruncated().isEmpty());
     }
 
     @Test
@@ -338,19 +353,195 @@ public class RequestCollectorsTest {
         assertTrue(log.events().isEmpty());
     }
 
-    @Test
-    public void recordsCredentialsInAHeaderThatAreRejectedAndNeverReadsThem() throws PipelineException {
-        HttpServletRequest request = request("GET", "/modules", "/graphql");
-        when(request.getHeader("Authorization")).thenReturn("Basic Ym9iOmh1bnRlcjI=");
+    /** @return a Basic header as a client builds it */
+    private static String basic(String credentials) {
+        return "Basic " + java.util.Base64.getEncoder().encodeToString(credentials.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
 
-        valve.invoke(authContext(request), mock(ValveContext.class));
+    /** @return the context of a request that ends with this user, as a session of Jahia gives it */
+    private static AuthValveContext authContext(HttpServletRequest request, String user) {
+        AuthValveContext context = authContext(request);
+        org.jahia.services.usermanager.JahiaUser jahiaUser = mock(org.jahia.services.usermanager.JahiaUser.class);
+        when(jahiaUser.getUsername()).thenReturn(user);
+        when(jahiaUser.getName()).thenReturn(user);
+        org.jahia.services.content.JCRSessionFactory factory = mock(org.jahia.services.content.JCRSessionFactory.class);
+        when(factory.getCurrentUser()).thenReturn(jahiaUser);
+        when(context.getSessionFactory()).thenReturn(factory);
+        return context;
+    }
+
+    private static HttpServletRequest requestWithHeader(String header) {
+        HttpServletRequest request = request("GET", "/modules", "/graphql");
+        when(request.getHeader("Authorization")).thenReturn(header);
+        return request;
+    }
+
+    @Test
+    public void recordsABasicCredentialThatIsRejectedWithItsNameAndNeverItsPassword() throws PipelineException {
+        valve.invoke(authContext(requestWithHeader(basic("bob:hunter2"))), mock(ValveContext.class));
 
         SecurityEvent event = log.single();
         assertEquals("LOGIN_FAILURE", event.getEventType());
         assertEquals(LoginFailureValve.REASON_CREDENTIALS_REJECTED, event.getReason());
         assertEquals("basic", event.getDetail().get("method"));
-        assertNull(event.getTarget());
+        assertEquals("bob", event.getTarget());
+        assertNull(event.getActor());
         assertEquals(1, event.getDetail().size());
+        assertFalse(org.jahia.community.securityeventlog.json.EventJson.toLine(
+                event.toBuilder().timestamp(java.time.Instant.EPOCH).build(), "id", null).contains("hunter2"));
+    }
+
+    @Test
+    public void recordsABasicCredentialThatIsRejectedOnARequestThatASessionSignsIn() throws PipelineException {
+        // The session valve of Jahia gives the request the user of the session after the Basic valve refused bob.
+        valve.invoke(authContext(requestWithHeader(basic("bob:guess")), "alice"), mock(ValveContext.class));
+
+        SecurityEvent event = log.single();
+        assertEquals("LOGIN_FAILURE", event.getEventType());
+        assertEquals(Outcome.FAILURE, event.getOutcome());
+        assertEquals(LoginFailureValve.REASON_CREDENTIALS_REJECTED, event.getReason());
+        assertEquals("alice", event.getActor());
+        assertEquals("bob", event.getTarget());
+        assertEquals("basic", event.getDetail().get("method"));
+    }
+
+    @Test
+    public void recordsNothingForABasicCredentialThatJahiaAccepted() throws PipelineException {
+        valve.invoke(authContext(requestWithHeader(basic("bob:right")), "bob"), mock(ValveContext.class));
+
+        assertTrue(log.events().isEmpty());
+    }
+
+    @Test
+    public void recordsNothingWhenJahiaAcceptedTheNameOfABasicCredentialInAnotherCase() throws PipelineException {
+        // A user directory can match a name in any case: Jahia then gives the name of the directory.
+        valve.invoke(authContext(requestWithHeader(basic("JSmith:right")), "jsmith"), mock(ValveContext.class));
+
+        assertTrue(log.events().isEmpty());
+    }
+
+    @Test
+    public void recordsARejectedBasicCredentialOfARequestThatAlsoSignsInWithTheForm() throws PipelineException {
+        // The Basic valve of Jahia reads the header first, then the form valve signs carol in.
+        HttpServletRequest request = requestWithHeader(basic("admin:guess"));
+        when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.OK);
+        when(request.getParameter("username")).thenReturn("carol");
+
+        valve.invoke(authContext(request, "carol"), mock(ValveContext.class));
+
+        SecurityEvent event = log.single();
+        assertEquals("LOGIN_FAILURE", event.getEventType());
+        assertEquals(LoginFailureValve.REASON_CREDENTIALS_REJECTED, event.getReason());
+        assertEquals("admin", event.getTarget());
+        assertEquals("carol", event.getActor());
+        assertEquals("basic", event.getDetail().get("method"));
+    }
+
+    @Test
+    public void recordsTheFormAndTheBasicCredentialWhenJahiaRejectsBoth() throws PipelineException {
+        HttpServletRequest request = requestWithHeader(basic("admin:guess"));
+        when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.UNKNOWN_USER);
+        when(request.getParameter("username")).thenReturn("junk");
+
+        valve.invoke(authContext(request), mock(ValveContext.class));
+
+        assertEquals(2, log.events().size());
+        assertEquals("junk", log.events().get(0).getTarget());
+        assertEquals("form", log.events().get(0).getDetail().get("method"));
+        assertEquals("admin", log.events().get(1).getTarget());
+        assertEquals("basic", log.events().get(1).getDetail().get("method"));
+        assertEquals(LoginFailureValve.REASON_CREDENTIALS_REJECTED, log.events().get(1).getReason());
+    }
+
+    @Test
+    public void recordsOneFailureForAFormThatJahiaRejectsWithAHeaderThatTheBasicValveDoesNotRead() throws PipelineException {
+        HttpServletRequest request = requestWithHeader("Bearer x");
+        when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.BAD_PASSWORD);
+        when(request.getParameter("username")).thenReturn("bob");
+
+        valve.invoke(authContext(request), mock(ValveContext.class));
+
+        assertEquals("form", log.single().getDetail().get("method"));
+    }
+
+    @Test
+    public void readsABasicCredentialWithTheDecoderOfJahia() throws PipelineException {
+        // The decoder of Jahia skips a character that is not in the alphabet: Jahia still tries the user bob.
+        valve.invoke(authContext(requestWithHeader("Basic Ym9i!Omh1bnRlcjI=")), mock(ValveContext.class));
+
+        assertEquals("bob", log.single().getTarget());
+    }
+
+    @Test
+    public void keepsTheNameOfABasicCredentialOutOfTheLineWhenTheSettingsSaySo() throws PipelineException {
+        log.configure(Map.of("logFailedLoginName", "false"));
+
+        valve.invoke(authContext(requestWithHeader(basic("bob:guess"))), mock(ValveContext.class));
+
+        assertNull(log.single().getTarget());
+    }
+
+    @Test
+    public void readsTheNameOfABasicCredentialUpToTheFirstColon() throws PipelineException {
+        valve.invoke(authContext(requestWithHeader(basic("bob:a:b"))), mock(ValveContext.class));
+
+        assertEquals("bob", log.single().getTarget());
+    }
+
+    @Test
+    public void cutsALongNameOfABasicCredential() throws PipelineException {
+        valve.invoke(authContext(requestWithHeader(basic("y".repeat(150) + ":x"))), mock(ValveContext.class));
+
+        assertEquals("y".repeat(100), log.single().getTarget());
+        assertTrue(log.single().getTruncated().contains("target"));
+    }
+
+    @Test
+    public void recordsABasicHeaderThatCannotBeReadAsRejectedWithNoName() throws PipelineException {
+        for (String header : new String[] {"Basic ", "Basic !!!", "Basic Ym9i", basic(":nobody")}) {
+            log.events().clear();
+
+            valve.invoke(authContext(requestWithHeader(header), "alice"), mock(ValveContext.class));
+
+            SecurityEvent event = log.single();
+            assertEquals(header, LoginFailureValve.REASON_CREDENTIALS_REJECTED, event.getReason());
+            assertEquals(header, "basic", event.getDetail().get("method"));
+            assertNull(header, event.getTarget());
+        }
+    }
+
+    @Test
+    public void saysOnlyThatTheRequestHasNoUserForAHeaderThatTheBasicValveDoesNotRead() throws PipelineException {
+        // Jahia 8.2.3 reads a header that starts with "Basic" and a space, in this case only.
+        for (String header : new String[] {"Bearer x", "Digest abc", "APIToken abc.def", "basic Ym9iOmh1bnRlcjI=", "hunter two",
+            "Basic", "BasicYm9iOmh1bnRlcjI=", basic("root impersonator bob:x")}) {
+            log.events().clear();
+
+            valve.invoke(authContext(requestWithHeader(header)), mock(ValveContext.class));
+
+            SecurityEvent event = log.single();
+            assertEquals(header, "LOGIN_FAILURE", event.getEventType());
+            assertEquals(header, LoginFailureValve.REASON_NOT_AUTHENTICATED, event.getReason());
+            assertNull(header, event.getTarget());
+            assertEquals(header, 1, event.getDetail().size());
+        }
+    }
+
+    @Test
+    public void namesTheSchemeOfAHeaderThatTheBasicValveDoesNotRead() throws PipelineException {
+        valve.invoke(authContext(requestWithHeader("Bearer x")), mock(ValveContext.class));
+
+        assertEquals("bearer", log.single().getDetail().get("method"));
+    }
+
+    @Test
+    public void recordsNothingForAHeaderThatTheBasicValveDoesNotReadOnARequestWithAUser() throws PipelineException {
+        for (String header : new String[] {"Bearer x", "APIToken abc.def", "basic Ym9iOmh1bnRlcjI="}) {
+            valve.invoke(authContext(requestWithHeader(header), "alice"), mock(ValveContext.class));
+        }
+
+        // The module cannot know whether a valve read such a header: the request has a user, so no failure shows.
+        assertTrue(log.events().isEmpty());
     }
 
     @Test
@@ -396,6 +587,8 @@ public class RequestCollectorsTest {
         valve.invoke(context, next);
 
         assertTrue(log.events().isEmpty());
+        // The valve could not read the request: a failed login can be lost, and the log counts it.
+        assertEquals(1, log.losses());
     }
 
     @Test

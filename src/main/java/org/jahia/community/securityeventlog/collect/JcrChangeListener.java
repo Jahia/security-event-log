@@ -7,19 +7,20 @@ import org.jahia.services.content.DefaultEventListener;
 import org.jahia.services.content.JCREventIterator;
 import org.jahia.services.content.JCRObservationManager;
 import org.jahia.services.content.JCRSessionWrapper;
+import org.jahia.services.content.nodetypes.NodeTypeRegistry;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.jcr.Node;
 import javax.jcr.RepositoryException;
-import javax.jcr.Value;
+import javax.jcr.nodetype.NoSuchNodeTypeException;
 import javax.jcr.observation.Event;
 import javax.jcr.observation.EventIterator;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
+import java.util.function.BiPredicate;
 
 /**
  * Records the changes of users, groups, memberships, roles, access control entries and personal API
@@ -35,13 +36,23 @@ public class JcrChangeListener extends DefaultEventListener {
     private static final Logger LOGGER = LoggerFactory.getLogger(JcrChangeListener.class);
     private static final String DEFAULT_WORKSPACE = "default";
     private static final String SYSTEM_USER = "system";
+    /**
+     * The id that Jahia gives to the user of a system session, with its two spaces: the value of
+     * {@code JahiaLoginModule.SYSTEM}. A unit test compares the two.
+     */
+    static final String SYSTEM_SESSION_ID = " system ";
+    /** The key that the repository puts in the information of a move, only for a new order of the nodes. */
+    private static final String INFO_NEW_ORDER = "srcChildRelPath";
+    /** The module could not check that the node of a role update is a role. */
+    static final String DETAIL_ROLE_VERIFIED = "roleVerified";
     private static final String[] NODE_TYPES = {
         JcrEventMapper.TYPE_USER, JcrEventMapper.TYPE_GROUP, JcrEventMapper.TYPE_MEMBER, JcrEventMapper.TYPE_ACE,
-        JcrEventMapper.TYPE_ACL, JcrEventMapper.TYPE_ROLE, JcrEventMapper.TYPE_EXTERNAL_PERMISSIONS,
-        JcrEventMapper.TYPE_TOKEN
+        JcrEventMapper.TYPE_EXTERNAL_ACE, JcrEventMapper.TYPE_ACL, JcrEventMapper.TYPE_ROLE,
+        JcrEventMapper.TYPE_EXTERNAL_PERMISSIONS, JcrEventMapper.TYPE_TOKEN
     };
 
     private SecurityEventLog eventLog;
+    private BiPredicate<String, String> typeTest = JcrChangeListener::isRegisteredSubtype;
 
     public JcrChangeListener() {
         setWorkspace(DEFAULT_WORKSPACE);
@@ -52,9 +63,19 @@ public class JcrChangeListener extends DefaultEventListener {
         this.eventLog = eventLog;
     }
 
+    /**
+     * @param typeTest says whether the first node type is the second one or extends it. A unit test
+     *                 sets it, because the node type registry of Jahia does not run there.
+     */
+    void setTypeTest(BiPredicate<String, String> typeTest) {
+        this.typeTest = typeTest;
+    }
+
     @Override
     public int getEventTypes() {
-        return Event.NODE_ADDED | Event.NODE_REMOVED | Event.PROPERTY_ADDED | Event.PROPERTY_CHANGED | Event.PROPERTY_REMOVED;
+        // A move tells a new order of the nodes from a node that a save removed and added again.
+        return Event.NODE_ADDED | Event.NODE_REMOVED | Event.NODE_MOVED
+                | Event.PROPERTY_ADDED | Event.PROPERTY_CHANGED | Event.PROPERTY_REMOVED;
     }
 
     @Override
@@ -62,14 +83,33 @@ public class JcrChangeListener extends DefaultEventListener {
         return NODE_TYPES.clone();
     }
 
+    /**
+     * A failure of the log must never fail the save of the change. Each change that cannot be read
+     * or recorded is counted as lost, and the other changes of the save are still recorded.
+     */
     @Override
     public void onEvent(EventIterator events) {
         try {
             JCRSessionWrapper session = events instanceof JCREventIterator ? ((JCREventIterator) events).getSession() : null;
-            String userId = null;
             List<ObservedChange> changes = new ArrayList<>();
-            while (events.hasNext()) {
-                Event event = events.nextEvent();
+            String userId = readChanges(events, changes);
+            NodeReader reader = new NodeReader(session);
+            for (MappedChange mapped : mapSafely(changes)) {
+                recordSafely(mapped, reader, userId);
+            }
+        } catch (RuntimeException e) {
+            lose("the changes of a save", e);
+        }
+    }
+
+    /**
+     * @param changes receives the changes that could be read
+     * @return the id of the user of the session that saved the changes
+     */
+    private String readChanges(EventIterator events, List<ObservedChange> changes) {
+        String userId = null;
+        for (Event event = nextOf(events); event != null; event = nextOf(events)) {
+            try {
                 if (userId == null) {
                     userId = event.getUserID();
                 }
@@ -77,98 +117,166 @@ public class JcrChangeListener extends DefaultEventListener {
                 if (change != null) {
                     changes.add(change);
                 }
+            } catch (RepositoryException | RuntimeException e) {
+                lose("a change of a save", e);
             }
-            for (MappedChange mapped : JcrEventMapper.map(changes)) {
-                recordSafely(mapped, session, userId);
-            }
-        } catch (RepositoryException | RuntimeException e) {
-            // A failure of the log must never fail the save of the change.
-            LOGGER.warn("Cannot record the changes of a save in the security event log", e);
+        }
+        return userId;
+    }
+
+    /** @return the next change, or null when there is none or when the repository cannot give it */
+    private Event nextOf(EventIterator events) {
+        try {
+            return events.hasNext() ? events.nextEvent() : null;
+        } catch (RuntimeException e) {
+            // The changes that the module already read are still recorded.
+            lose("the other changes of a save", e);
+            return null;
         }
     }
 
-    private void recordSafely(MappedChange mapped, JCRSessionWrapper session, String userId) {
+    private List<MappedChange> mapSafely(List<ObservedChange> changes) {
         try {
-            recordChange(mapped, session, userId);
+            return JcrEventMapper.map(changes);
+        } catch (RuntimeException e) {
+            // The module cannot know how many events the changes would give: it counts each change.
+            for (int i = 1; i < changes.size(); i++) {
+                countLoss();
+            }
+            lose("the " + changes.size() + " changes of a save", e);
+            return List.of();
+        }
+    }
+
+    private void recordSafely(MappedChange mapped, NodeReader reader, String userId) {
+        try {
+            if (mapped.isRoleToVerify()) {
+                NodeReader.RoleCheck role = reader.checkRole(mapped.getNodePath());
+                if (role == NodeReader.RoleCheck.NOT_A_ROLE) {
+                    LOGGER.debug("The node {} has external permissions below it and is not a role: no event", mapped.getNodePath());
+                    return;
+                }
+                if (role == NodeReader.RoleCheck.UNKNOWN) {
+                    // The check gave no answer: a line too many is better than a missing one, and the line says so.
+                    mapped.getEvent().detail(DETAIL_ROLE_VERIFIED, "false");
+                }
+            }
+            recordChange(mapped, reader, userId);
         } catch (RuntimeException e) {
             // The other events of the save are still recorded.
-            LOGGER.warn("Cannot record a change of {} in the security event log", mapped.getNodePath(), e);
+            lose("a change of " + mapped.getNodePath(), e);
         }
     }
 
-    private static ObservedChange observe(Event event) throws RepositoryException {
+    private void lose(String what, Exception cause) {
+        LOGGER.warn("Cannot record {} in the security event log: the event is counted as lost", what, cause);
+        countLoss();
+    }
+
+    private void countLoss() {
+        try {
+            eventLog.recordLoss();
+        } catch (RuntimeException e) {
+            LOGGER.warn("Cannot count a lost event in the security event log", e);
+        }
+    }
+
+    private ObservedChange observe(Event event) throws RepositoryException {
+        ObservedChange.Action action = actionOf(event);
+        if (action == null) {
+            return null;
+        }
         List<String> nodeTypes = event instanceof JCRObservationManager.EventWrapper
                 ? ((JCRObservationManager.EventWrapper) event).getNodeTypes() : null;
+        if (nodeTypes == null || nodeTypes.isEmpty()) {
+            // Jahia sends the listener only the nodes of its types: this change is about security, and nothing says what it is.
+            throw new IllegalStateException("The repository gave no node type for a change");
+        }
+        List<String> types = withWatchedTypes(nodeTypes);
+        if (JcrEventMapper.kindOf(types) == null && !types.contains(JcrEventMapper.TYPE_EXTERNAL_PERMISSIONS)) {
+            // Jahia sends only the nodes of the watched types: the module cannot tell which one this node is.
+            throw new IllegalStateException("The module knows no watched type for the node types " + nodeTypes);
+        }
+        return new ObservedChange(action, event.getPath(), types);
+    }
+
+    private static ObservedChange.Action actionOf(Event event) throws RepositoryException {
         switch (event.getType()) {
             case Event.NODE_ADDED:
-                return new ObservedChange(ObservedChange.Action.NODE_ADDED, event.getPath(), nodeTypes);
+                return ObservedChange.Action.NODE_ADDED;
             case Event.NODE_REMOVED:
-                return new ObservedChange(ObservedChange.Action.NODE_REMOVED, event.getPath(), nodeTypes);
+                return ObservedChange.Action.NODE_REMOVED;
             case Event.PROPERTY_ADDED:
             case Event.PROPERTY_CHANGED:
             case Event.PROPERTY_REMOVED:
-                return new ObservedChange(ObservedChange.Action.PROPERTY_CHANGED, event.getPath(), nodeTypes);
+                return ObservedChange.Action.PROPERTY_CHANGED;
+            case Event.NODE_MOVED:
+                // A move to another path already gives a removal and an addition: only a new order counts.
+                return isNewOrder(event) ? ObservedChange.Action.NODE_REORDERED : null;
             default:
                 return null;
         }
     }
 
-    private void recordChange(MappedChange mapped, JCRSessionWrapper session, String userId) {
-        SecurityEvent.Builder event = mapped.getEvent();
-        if (isSystem(userId)) {
-            // A system session hides the user: the user of the request, if any, is the best answer.
-            event.detail("jcrSession", SYSTEM_USER);
-            if (RequestContext.current() == null) {
-                event.actor(SYSTEM_USER);
+    /** @return true for a move that only gives the node a new place among its siblings */
+    private static boolean isNewOrder(Event event) throws RepositoryException {
+        Map<?, ?> info = event.getInfo();
+        return info != null && info.containsKey(INFO_NEW_ORDER);
+    }
+
+    /**
+     * Jahia sends a change of a node whose type extends a watched type, but the change names only
+     * the primary type and the mixin types of the node. This method adds the watched types that
+     * those types extend, so a role of a type of a module is still a role.
+     */
+    private List<String> withWatchedTypes(List<String> nodeTypes) {
+        for (String watched : NODE_TYPES) {
+            if (nodeTypes.contains(watched)) {
+                return nodeTypes;
             }
-        } else {
+        }
+        List<String> types = new ArrayList<>(nodeTypes);
+        for (String watched : NODE_TYPES) {
+            if (nodeTypes.stream().anyMatch(type -> typeTest.test(type, watched))) {
+                types.add(watched);
+            }
+        }
+        return types;
+    }
+
+    private static boolean isRegisteredSubtype(String type, String supertype) {
+        try {
+            return NodeTypeRegistry.getInstance().getNodeType(type).isNodeType(supertype);
+        } catch (NoSuchNodeTypeException e) {
+            LOGGER.debug("The node type {} is not registered", type, e);
+            return false;
+        }
+    }
+
+    private void recordChange(MappedChange mapped, NodeReader reader, String userId) {
+        SecurityEvent.Builder event = mapped.getEvent();
+        boolean systemId = isSystemId(userId);
+        if (systemId || reader.isSystemSession()) {
+            event.detail("jcrSession", SYSTEM_USER);
+        }
+        if (!systemId) {
+            // A system session that code opens for a user still names that user.
             event.actor(userId);
+        } else if (RequestContext.current() == null) {
+            // A system session hides the user: the user of the request, if any, is the best answer.
+            event.actor(SYSTEM_USER);
         }
-        if (mapped.isNodeExists() && session != null) {
-            addNodeDetail(mapped, session);
-        }
+        reader.addDetail(mapped);
         eventLog.recordEvent(event.build());
     }
 
-    /** Reads what the name of the node does not tell: the roles of an entry, the state of a lock. */
-    private static void addNodeDetail(MappedChange mapped, JCRSessionWrapper session) {
-        try {
-            if (mapped.getKind() == JcrEventMapper.Kind.ACE) {
-                addRoles(mapped, session.getNode(mapped.getNodePath()));
-            } else if (mapped.getKind() == JcrEventMapper.Kind.ACL) {
-                addFlag(mapped, session.getNode(mapped.getNodePath()), "j:inherit", "inherit");
-            } else if (isLockChange(mapped)) {
-                addFlag(mapped, session.getNode(mapped.getNodePath()), "j:accountLocked", "locked");
-            }
-        } catch (RepositoryException | RuntimeException e) {
-            // The event is recorded without the detail.
-            LOGGER.debug("Cannot read the detail of {}", mapped.getNodePath(), e);
-        }
-    }
-
-    private static void addRoles(MappedChange mapped, Node ace) throws RepositoryException {
-        if (!ace.hasProperty("j:roles")) {
-            return;
-        }
-        List<String> roles = new ArrayList<>();
-        for (Value role : ace.getProperty("j:roles").getValues()) {
-            roles.add(role.getString());
-        }
-        mapped.getEvent().detail("roles", String.join(",", roles));
-    }
-
-    /** Writes a boolean property of the node as a detail field, when the node has it. */
-    private static void addFlag(MappedChange mapped, Node node, String property, String detailName) throws RepositoryException {
-        if (node.hasProperty(property)) {
-            mapped.getEvent().detail(detailName, Boolean.toString(node.getProperty(property).getBoolean()));
-        }
-    }
-
-    private static boolean isLockChange(MappedChange mapped) {
-        return mapped.getKind() == JcrEventMapper.Kind.USER && "USER_LOCK_CHANGED".equals(mapped.getEvent().build().getEventType());
-    }
-
-    static boolean isSystem(String userId) {
-        return userId == null || userId.trim().isEmpty() || SYSTEM_USER.equals(userId.trim().toLowerCase(Locale.ROOT));
+    /**
+     * The test is exact. A user can have a name that looks like the id of the system, for example
+     * {@code System}: the events of that user must keep that name.
+     *
+     * @return true for the id of a session that names no user
+     */
+    static boolean isSystemId(String userId) {
+        return userId == null || userId.isBlank() || userId.startsWith(SYSTEM_SESSION_ID);
     }
 }

@@ -50,6 +50,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     /** One start, stop or change of settings at a time, with its wait for the old writer thread. */
     private final Object transition = new Object();
     private final AtomicLong nextBuildErrorLog = new AtomicLong();
+    /** The events that a writer lost and that no file reports yet: the next writer reports them. */
+    private final AtomicLong unreportedLoss = new AtomicLong();
     private final Clock clock;
     private final Function<Settings, LineSink> sinkFactory;
 
@@ -89,7 +91,9 @@ public class SecurityEventLogImpl implements SecurityEventLog {
      * to a writer that stopped. The wait for the old writer thread is outside that lock: a disk that
      * does not answer must not hold the threads that record. The new writer starts when the old one
      * is done, so two threads never write the same file; its lines wait in its queue until then. The
-     * old writer stops also when the new one cannot be built.
+     * old writer stops also when the new one cannot be built. The new writer reports the events that
+     * the old one lost and did not report, such as the lines that still waited when its time to stop
+     * was over.
      *
      * @param lastEvent  the type of the last event of the old writer, or null for none
      * @param next       the new settings, or null to stop only
@@ -107,11 +111,15 @@ public class SecurityEventLogImpl implements SecurityEventLog {
                 lifecycle.writeLock().unlock();
                 // Also when the new writer cannot be built: the old thread and its file must not stay.
                 if (old != null) {
-                    old.stop(STOP_TIMEOUT_MILLIS);
+                    unreportedLoss.addAndGet(old.stop(STOP_TIMEOUT_MILLIS));
                 }
             }
             if (fresh != null) {
+                fresh.countLost(unreportedLoss.getAndSet(0));
                 fresh.start();
+            } else if (unreportedLoss.get() > 0) {
+                LOGGER.error("{} security event(s) are lost and no file reports them: the next start of the log "
+                        + "reports them, unless the module stops first", unreportedLoss.get());
             }
         }
     }
@@ -130,6 +138,19 @@ public class SecurityEventLogImpl implements SecurityEventLog {
             AsyncLineWriter writer = state.get().writer;
             if (writer != null) {
                 offer(writer, event);
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public void recordLoss() {
+        lifecycle.readLock().lock();
+        try {
+            AsyncLineWriter writer = state.get().writer;
+            if (writer != null) {
+                writer.countLost();
             }
         } finally {
             lifecycle.readLock().unlock();

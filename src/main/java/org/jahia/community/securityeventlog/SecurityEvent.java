@@ -1,9 +1,14 @@
 package org.jahia.community.securityeventlog;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One security event, as a collector reports it. An event never changes after it is built.
@@ -28,6 +33,8 @@ public final class SecurityEvent {
     private final String reason;
     private final String sessionRef;
     private final Map<String, String> detail;
+    private final Map<String, List<String>> detailLists;
+    private final Set<String> truncated;
 
     private SecurityEvent(Builder builder) {
         this.timestamp = builder.timestamp;
@@ -45,6 +52,8 @@ public final class SecurityEvent {
         this.reason = builder.reason;
         this.sessionRef = builder.sessionRef;
         this.detail = Collections.unmodifiableMap(new LinkedHashMap<>(builder.detail));
+        this.detailLists = Collections.unmodifiableMap(new LinkedHashMap<>(builder.detailLists));
+        this.truncated = Collections.unmodifiableSet(new LinkedHashSet<>(builder.truncated));
     }
 
     /**
@@ -72,6 +81,8 @@ public final class SecurityEvent {
         builder.reason = reason;
         builder.sessionRef = sessionRef;
         builder.detail.putAll(detail);
+        builder.detailLists.putAll(detailLists);
+        builder.truncated.addAll(truncated);
         return builder;
     }
 
@@ -137,9 +148,25 @@ public final class SecurityEvent {
         return sessionRef;
     }
 
-    /** @return the other values of the event, in the order of their addition; never null */
+    /** @return the other values of the event that are one text, in the order of their addition; never null */
     public Map<String, String> getDetail() {
         return detail;
+    }
+
+    /**
+     * @return the other values of the event that are a list of texts, in the order of their addition;
+     *         never null. A name is in this map or in {@link #getDetail()}, never in both.
+     */
+    public Map<String, List<String>> getDetailLists() {
+        return detailLists;
+    }
+
+    /**
+     * @return the names of the fields that a collector cut before it built the event, such as
+     *         "target" or "detail.member"; never null
+     */
+    public Set<String> getTruncated() {
+        return truncated;
     }
 
     /** Builds a {@link SecurityEvent}. */
@@ -160,6 +187,8 @@ public final class SecurityEvent {
         private String reason;
         private String sessionRef;
         private final Map<String, String> detail = new LinkedHashMap<>();
+        private final Map<String, List<String>> detailLists = new LinkedHashMap<>();
+        private final Set<String> truncated = new LinkedHashSet<>();
 
         private Builder(String eventType, String category, String source) {
             this.eventType = eventType;
@@ -222,10 +251,49 @@ public final class SecurityEvent {
             return this;
         }
 
-        /** Adds a value to the detail of the event. A null value is left out. */
+        /**
+         * Adds a value to the detail of the event. A null value is left out. The value replaces a list
+         * of the same name.
+         */
         public Builder detail(String key, String value) {
             if (key != null && value != null) {
+                detailLists.remove(key);
                 detail.put(key, value);
+            }
+            return this;
+        }
+
+        /**
+         * Adds a list of texts to the detail of the event: the line gives it as an array, so a text
+         * that holds a comma stays one item. A null list, a list with no item and a null item are left
+         * out. The list replaces a value of the same name.
+         */
+        public Builder detailList(String key, Collection<String> values) {
+            if (key == null || values == null) {
+                return this;
+            }
+            List<String> items = new ArrayList<>();
+            for (String value : values) {
+                if (value != null) {
+                    items.add(value);
+                }
+            }
+            if (!items.isEmpty()) {
+                detail.remove(key);
+                detailLists.put(key, Collections.unmodifiableList(items));
+            }
+            return this;
+        }
+
+        /**
+         * Says that the collector cut the value of a field, so that the line names the field in its
+         * list of cut fields.
+         *
+         * @param field the name of the field, such as "target" or "detail.member"
+         */
+        public Builder truncated(String field) {
+            if (field != null) {
+                truncated.add(field);
             }
             return this;
         }

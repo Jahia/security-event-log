@@ -5,13 +5,18 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * The rules for a value before it goes in a log line: a length limit that always shows what it cut,
- * and the names of fields that may hold a secret.
+ * The rules for a value before it goes in a log line: a length limit, and the names of fields that
+ * may hold a secret. A cut adds no text to the value: the line names the fields that it cut in a
+ * field of its own, so no value can look like a value that the module cut.
  */
 public final class FieldCleaner {
 
-    /** The longest value of a field. A longer value is cut and ends with the marker "(+N)". */
+    /** The longest value of a field, and the longest item of a list. A longer value is cut. */
     public static final int MAX_VALUE_LENGTH = 512;
+    /** The largest number of items that a line keeps of a list. */
+    public static final int MAX_LIST_ITEMS = 64;
+    /** The largest number of characters that the items of a list have together in a line. */
+    public static final int MAX_LIST_LENGTH = 2048;
     /** The longest name of a detail field. */
     public static final int MAX_KEY_LENGTH = 64;
 
@@ -54,21 +59,12 @@ public final class FieldCleaner {
     }
 
     /**
-     * @param value a value, possibly null
-     * @return the value, cut at {@link #MAX_VALUE_LENGTH} with the marker "(+N)" for the N characters
-     *         that it leaves out; null for null
-     */
-    public static String limit(String value) {
-        return limit(value, MAX_VALUE_LENGTH);
-    }
-
-    /**
      * @param value     a value, possibly null
      * @param maxLength the longest value to keep
-     * @return the value, cut at maxLength with the marker "(+N)" for the N characters that it leaves
-     *         out; null for null
+     * @return the value when it is not longer than maxLength, else its start, with no text added;
+     *         null for null. The caller compares the two lengths to know that the value was cut.
      */
-    public static String limit(String value, int maxLength) {
+    public static String cut(String value, int maxLength) {
         if (value == null || value.length() <= maxLength) {
             return value;
         }
@@ -77,7 +73,7 @@ public final class FieldCleaner {
         if (Character.isHighSurrogate(value.charAt(end - 1))) {
             end--;
         }
-        return value.substring(0, end) + "(+" + (value.length() - end) + ")";
+        return value.substring(0, end);
     }
 
     /**

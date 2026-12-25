@@ -9,7 +9,9 @@ public enum Outcome {
     /** The action was tried and it failed. */
     FAILURE,
     /** The action was refused. */
-    DENIED;
+    DENIED,
+    /** The module that sent the event gave a result that this module does not know. */
+    UNKNOWN;
 
     /** @return the text of the outcome in a log line */
     public String text() {

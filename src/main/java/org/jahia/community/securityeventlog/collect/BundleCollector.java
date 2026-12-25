@@ -12,6 +12,8 @@ import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.function.BooleanSupplier;
 
@@ -25,6 +27,8 @@ import java.util.function.BooleanSupplier;
  */
 @Component(service = {}, immediate = true)
 public class BundleCollector implements SynchronousBundleListener {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(BundleCollector.class);
 
     private SecurityEventLog eventLog;
     private BooleanSupplier frameworkStarted = BundleCollector::isFrameworkStarted;
@@ -59,14 +63,20 @@ public class BundleCollector implements SynchronousBundleListener {
         if (eventType == null || !frameworkStarted.getAsBoolean()) {
             return;
         }
-        Bundle bundle = event.getBundle();
-        boolean module = bundle.getHeaders().get("Jahia-Module-Type") != null;
-        eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_MODULE, EventNames.SOURCE_OSGI)
-                .target(bundle.getSymbolicName())
-                .detail("version", String.valueOf(bundle.getVersion()))
-                .detail("bundleId", Long.toString(bundle.getBundleId()))
-                .detail("jahiaModule", Boolean.toString(module))
-                .build());
+        try {
+            Bundle bundle = event.getBundle();
+            boolean module = bundle.getHeaders().get("Jahia-Module-Type") != null;
+            eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_MODULE, EventNames.SOURCE_OSGI)
+                    .target(bundle.getSymbolicName())
+                    .detail("version", String.valueOf(bundle.getVersion()))
+                    .detail("bundleId", Long.toString(bundle.getBundleId()))
+                    .detail("jahiaModule", Boolean.toString(module))
+                    .build());
+        } catch (RuntimeException e) {
+            // The framework catches an exception of a listener: the event must be counted here.
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record a change of a bundle in the security event log: the event is counted as lost", e);
+        }
     }
 
     static String eventTypeOf(int bundleEventType) {

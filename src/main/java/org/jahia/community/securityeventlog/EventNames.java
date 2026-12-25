@@ -3,8 +3,11 @@ package org.jahia.community.securityeventlog;
 /** The names that the collectors of this module write. They are part of the format of the log. */
 public final class EventNames {
 
-    /** The version of the format of a log line. */
-    public static final String SCHEMA_VERSION = "1.0";
+    /**
+     * The version of the format of a log line. Version 2.0 writes the lists of the detail as arrays,
+     * names the cut fields in the field "truncated" and adds the outcome "unknown".
+     */
+    public static final String SCHEMA_VERSION = "2.0";
 
     /** The topic prefix on which another module posts an event. The last part is the event type. */
     public static final String EXTERNAL_TOPIC_PREFIX = "org/jahia/community/security/audit/";

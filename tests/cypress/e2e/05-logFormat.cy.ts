@@ -6,7 +6,7 @@ describe('Format of the log file', () => {
     const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
     const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
-    const OUTCOMES = ['success', 'failure', 'denied'];
+    const OUTCOMES = ['success', 'failure', 'denied', 'unknown'];
     const CONTEXTS = ['request', 'background'];
     const SOURCES = ['core', 'valve', 'jcr', 'osgi', 'request', 'eventadmin', 'security-event-log'];
 
@@ -21,14 +21,18 @@ describe('Format of the log file', () => {
         const event = JSON.parse(line);
         const checks: Record<string, boolean> = {
             timestamp: UTC_INSTANT.test(event.timestamp),
-            schemaVersion: event.schemaVersion === '1.0',
+            schemaVersion: event.schemaVersion === '2.0',
             eventId: UUID.test(event.eventId),
             eventType: EVENT_TYPE.test(event.eventType),
             category: isText(event.category),
             outcome: OUTCOMES.includes(event.outcome),
             context: CONTEXTS.includes(event.context),
             source: SOURCES.includes(event.source),
-            node: isText(event.node)
+            node: isText(event.node),
+            // The field is absent, or it is the last field and it lists names of fields.
+            truncated: event.truncated === undefined ||
+                (Array.isArray(event.truncated) && event.truncated.length > 0 && event.truncated.every(isText) &&
+                    Object.keys(event).pop() === 'truncated')
         };
         return Object.keys(checks).filter(field => !checks[field]);
     };
