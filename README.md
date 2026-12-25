@@ -36,7 +36,7 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-2.0.0.jar`. The build
+The build writes the JAR in `target/`, for example `target/security-event-log-2.0.1-SNAPSHOT.jar`. The build
 fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
 The workflow `.github/workflows/on-merge.yml` sends this SBOM to OWASP Dependency-Track on each push
