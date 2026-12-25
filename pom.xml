@@ -29,6 +29,8 @@
 
     <properties>
         <jahia-module-type>system</jahia-module-type>
+        <!-- The parent writes the folder of the build machine in the header Jahia-Source-Folders: the manifest must not ship it. -->
+        <jahia.modules.bundle.removeheaders>Jahia-Source-Folders</jahia.modules.bundle.removeheaders>
         <maven.compiler.source>11</maven.compiler.source>
         <maven.compiler.target>11</maven.compiler.target>
         <sonar.sources>src/main/java,src/main/resources</sonar.sources>
@@ -88,6 +90,46 @@
                         <_dsannotations>*</_dsannotations>
                     </instructions>
                 </configuration>
+            </plugin>
+            <!-- The archive must not name the account that built it. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Built-By>Jahia</Built-By>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+            <!-- The build fails when the manifest of the bundle names a folder of the build machine. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>check-manifest</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <loadresource property="bundle.manifest">
+                                    <zipentry zipfile="${project.build.directory}/${project.build.finalName}.jar"
+                                              name="META-INF/MANIFEST.MF"/>
+                                </loadresource>
+                                <fail message="The manifest of the bundle has the header Jahia-Source-Folders, which names a folder of the build machine. Keep the property jahia.modules.bundle.removeheaders of the pom.">
+                                    <condition>
+                                        <contains string="${bundle.manifest}" substring="Jahia-Source-Folders"/>
+                                    </condition>
+                                </fail>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <!-- Coverage report read by SonarQube (target/site/jacoco/jacoco.xml). -->
             <plugin>

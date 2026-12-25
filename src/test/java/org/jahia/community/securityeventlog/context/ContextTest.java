@@ -27,11 +27,13 @@ import static org.mockito.Mockito.when;
 public class ContextTest {
 
     private static final Instant NOW = Instant.parse("2026-12-23T10:00:00Z");
+    /** The logging key that the jahia-sudo module sets on an elevated request. */
+    private static final String SUDO_LOGGING_KEY = "sudo";
 
     @After
     public void clearThread() {
         RequestContext.restore(null);
-        MDC.remove(SudoIdentity.MDC_KEY);
+        MDC.remove(SUDO_LOGGING_KEY);
     }
 
     private static Settings proxySettings(String header, String proxies) {
@@ -170,12 +172,14 @@ public class ContextTest {
     }
 
     @Test
-    public void ignoresTheLoggingKeyInsideARequest() {
-        MDC.put(SudoIdentity.MDC_KEY, "alice as root");
+    public void neverReadsTheUsersOfAnElevationFromTheLoggingKey() {
+        // The key joins two names with " as ", and a name can hold that text: it cannot be read back.
+        MDC.put(SUDO_LOGGING_KEY, "alice as root");
         try {
             assertNull(SudoIdentity.of(mock(HttpServletRequest.class)));
+            assertNull(SudoIdentity.of(null));
         } finally {
-            MDC.remove(SudoIdentity.MDC_KEY);
+            MDC.remove(SUDO_LOGGING_KEY);
         }
     }
 
@@ -205,12 +209,14 @@ public class ContextTest {
     }
 
     @Test
-    public void readsTheRealUserFromTheLoggingKeyWhenThereIsNoRequest() {
-        MDC.put(SudoIdentity.MDC_KEY, "alice as root");
+    public void keepsANameThatHoldsTheSeparatorOfTheLoggingKey() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute(SudoIdentity.ATTR_REAL_USER)).thenReturn("eve as root");
+        when(request.getAttribute(SudoIdentity.ATTR_TARGET_USER)).thenReturn("root");
 
-        SudoIdentity identity = SudoIdentity.fromLoggingKey("alice as root");
+        SudoIdentity identity = SudoIdentity.of(request);
 
-        assertEquals("alice", identity.getRealUser());
+        assertEquals("eve as root", identity.getRealUser());
         assertEquals("root", identity.getTargetUser());
     }
 
@@ -218,9 +224,6 @@ public class ContextTest {
     public void findsNoElevationInARequestThatIsNotElevated() {
         assertNull(SudoIdentity.of(mock(HttpServletRequest.class)));
         assertNull(SudoIdentity.of(null));
-        assertNull(SudoIdentity.fromLoggingKey("alice"));
-        assertNull(SudoIdentity.fromLoggingKey(" as root"));
-        assertNull(SudoIdentity.fromLoggingKey("alice as "));
     }
 
     @Test

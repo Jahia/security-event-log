@@ -20,6 +20,12 @@ public class OutcomeTest {
     }
 
     @Test
+    public void parsesTheOutcomeOfAProducerThatDoesNotKnowTheResult() {
+        assertEquals(Outcome.UNKNOWN, Outcome.parse("unknown"));
+        assertEquals("unknown", Outcome.UNKNOWN.text());
+    }
+
+    @Test
     public void writesTheOutcomeInLowerCase() {
         assertEquals("failure", Outcome.FAILURE.text());
     }

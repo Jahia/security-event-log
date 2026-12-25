@@ -67,28 +67,27 @@ public class JsonTest {
     }
 
     @Test
-    public void cutsALongValueAndSaysHowMuchItLeftOut() {
+    public void cutsALongValueAndAddsNoTextToIt() {
         String value = "x".repeat(FieldCleaner.MAX_VALUE_LENGTH + 30);
 
-        String limited = FieldCleaner.limit(value);
+        String cut = FieldCleaner.cut(value, FieldCleaner.MAX_VALUE_LENGTH);
 
-        assertEquals(FieldCleaner.MAX_VALUE_LENGTH + "(+30)".length(), limited.length());
-        assertTrue(limited.endsWith("(+30)"));
+        assertEquals("x".repeat(FieldCleaner.MAX_VALUE_LENGTH), cut);
     }
 
     @Test
     public void neverCutsACharacterInTwo() {
         String value = "x".repeat(FieldCleaner.MAX_VALUE_LENGTH - 1) + "\ud83d\ude00" + "tail";
 
-        String limited = FieldCleaner.limit(value);
+        String cut = FieldCleaner.cut(value, FieldCleaner.MAX_VALUE_LENGTH);
 
-        assertTrue(limited.endsWith("x(+6)"));
+        assertEquals("x".repeat(FieldCleaner.MAX_VALUE_LENGTH - 1), cut);
     }
 
     @Test
     public void keepsAShortValueAndANullValue() {
-        assertEquals("short", FieldCleaner.limit("short"));
-        assertNull(FieldCleaner.limit(null));
+        assertEquals("short", FieldCleaner.cut("short", FieldCleaner.MAX_VALUE_LENGTH));
+        assertNull(FieldCleaner.cut(null, FieldCleaner.MAX_VALUE_LENGTH));
     }
 
     @Test
@@ -259,8 +258,8 @@ public class JsonTest {
 
     @Test
     public void cutsAValueAtTheLengthThatTheCallerGives() {
-        assertEquals("abc(+3)", FieldCleaner.limit("abcdef", 3));
-        assertEquals("abc", FieldCleaner.limit("abc", 3));
+        assertEquals("abc", FieldCleaner.cut("abcdef", 3));
+        assertEquals("abc", FieldCleaner.cut("abc", 3));
     }
 
     @Test
@@ -282,7 +281,7 @@ public class JsonTest {
 
         String line = EventJson.toLine(event, "id-1", "node-a");
 
-        assertEquals("{\"timestamp\":\"2026-12-23T19:04:05.123Z\",\"schemaVersion\":\"1.0\",\"eventId\":\"id-1\","
+        assertEquals("{\"timestamp\":\"2026-12-23T19:04:05.123Z\",\"schemaVersion\":\"2.0\",\"eventId\":\"id-1\","
                 + "\"eventType\":\"LOGIN_FAILURE\",\"category\":\"authentication\",\"outcome\":\"failure\","
                 + "\"target\":\"bob\",\"sourceIp\":\"203.0.113.7\",\"node\":\"node-a\",\"source\":\"valve\","
                 + "\"context\":\"request\",\"reason\":\"bad_password\",\"detail\":{\"method\":\"form\"}}", line);
@@ -294,7 +293,7 @@ public class JsonTest {
 
         String line = EventJson.toLine(event, "id", null);
 
-        assertEquals("{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"schemaVersion\":\"1.0\",\"eventId\":\"id\","
+        assertEquals("{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"schemaVersion\":\"2.0\",\"eventId\":\"id\","
                 + "\"eventType\":\"X_EVENT\",\"category\":\"c\",\"source\":\"s\"}", line);
     }
 
@@ -308,5 +307,123 @@ public class JsonTest {
 
         assertEquals(EventJson.toLine(event, "i", "n"), EventJson.toLine(copy, "i", "n"));
         assertEquals(1, copy.getDetail().size());
+    }
+
+    private static SecurityEvent.Builder plainEvent() {
+        return SecurityEvent.builder("X_EVENT", "c", "s").timestamp(Instant.EPOCH).outcome(null);
+    }
+
+    private static String lineAfterTheSource(SecurityEvent event) {
+        String line = EventJson.toLine(event, "id", null);
+        return line.substring(line.indexOf("\"source\":\"s\"") + "\"source\":\"s\"".length());
+    }
+
+    @Test
+    public void namesTheFieldsThatItCutInAFieldOfTheLine() {
+        SecurityEvent event = plainEvent().target("t".repeat(FieldCleaner.MAX_VALUE_LENGTH + 3))
+                .detail("member", "m".repeat(FieldCleaner.MAX_VALUE_LENGTH + 1)).detail("method", "form").build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertTrue(line.contains("\"target\":\"" + "t".repeat(FieldCleaner.MAX_VALUE_LENGTH) + "\","));
+        assertTrue(line.endsWith(",\"truncated\":[\"target\",\"detail.member\"]}"));
+        assertFalse(line.contains("(+"));
+    }
+
+    @Test
+    public void keepsAValueThatEndsWithTheMarkerOfTheFirstFormatAndNamesNoCutField() {
+        SecurityEvent event = plainEvent().target("root(+3)").build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertTrue(line.contains("\"target\":\"root(+3)\",\"source\""));
+        assertFalse(line.contains("truncated"));
+    }
+
+    @Test
+    public void namesAFieldThatACollectorCutBeforeTheLine() {
+        SecurityEvent event = plainEvent().target("short").truncated("target").build();
+
+        assertTrue(EventJson.toLine(event, "id", null).endsWith(",\"truncated\":[\"target\"]}"));
+    }
+
+    @Test
+    public void writesAListAsAnArraySoThatACommaInANameAddsNoName() {
+        SecurityEvent event = plainEvent().detail("entry", "GRANT_u_bob")
+                .detailList("roles", java.util.List.of("editor,owner", "reviewer")).build();
+
+        assertEquals(",\"detail\":{\"entry\":\"GRANT_u_bob\",\"roles\":[\"editor,owner\",\"reviewer\"]}}",
+                lineAfterTheSource(event));
+    }
+
+    @Test
+    public void writesTheTextFieldsOfTheDetailBeforeItsLists() {
+        SecurityEvent event = plainEvent().detailList("properties", java.util.List.of("a")).detail("k", "v").build();
+
+        assertEquals(",\"detail\":{\"k\":\"v\",\"properties\":[\"a\"]}}", lineAfterTheSource(event));
+    }
+
+    @Test
+    public void leavesOutAListWithNoItemAndANullList() {
+        SecurityEvent event = plainEvent().detailList("roles", java.util.List.of()).detailList("properties", null).build();
+
+        assertEquals("", lineAfterTheSource(event).replace("}", ""));
+    }
+
+    @Test
+    public void keepsOneValueForANameThatIsATextAndAList() {
+        SecurityEvent list = plainEvent().detail("roles", "text").detailList("roles", java.util.List.of("a")).build();
+        SecurityEvent text = plainEvent().detailList("roles", java.util.List.of("a")).detail("roles", "text").build();
+
+        assertEquals(",\"detail\":{\"roles\":[\"a\"]}}", lineAfterTheSource(list));
+        assertEquals(",\"detail\":{\"roles\":\"text\"}}", lineAfterTheSource(text));
+    }
+
+    @Test
+    public void cutsAListThatHasTooManyItemsAndNamesIt() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < FieldCleaner.MAX_LIST_ITEMS + 5; i++) {
+            names.add("n" + i);
+        }
+        SecurityEvent event = plainEvent().detailList("properties", names).build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertTrue(line.contains("\"n" + (FieldCleaner.MAX_LIST_ITEMS - 1) + "\"]"));
+        assertFalse(line.contains("\"n" + FieldCleaner.MAX_LIST_ITEMS + "\""));
+        assertTrue(line.endsWith(",\"truncated\":[\"detail.properties\"]}"));
+    }
+
+    @Test
+    public void cutsAListWhoseItemsAreTooLongTogetherAndNamesIt() {
+        String item = "i".repeat(FieldCleaner.MAX_VALUE_LENGTH);
+        java.util.List<String> names = java.util.Collections.nCopies(FieldCleaner.MAX_LIST_LENGTH / FieldCleaner.MAX_VALUE_LENGTH + 1, item);
+        SecurityEvent event = plainEvent().detailList("roles", names).build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertEquals(FieldCleaner.MAX_LIST_LENGTH / FieldCleaner.MAX_VALUE_LENGTH, line.split(item, -1).length - 1);
+        assertTrue(line.endsWith(",\"truncated\":[\"detail.roles\"]}"));
+    }
+
+    @Test
+    public void cutsALongItemOfAListAndNamesTheList() {
+        SecurityEvent event = plainEvent().detailList("roles", java.util.List.of("r".repeat(FieldCleaner.MAX_VALUE_LENGTH + 9))).build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertTrue(line.contains("[\"" + "r".repeat(FieldCleaner.MAX_VALUE_LENGTH) + "\"]"));
+        assertTrue(line.endsWith(",\"truncated\":[\"detail.roles\"]}"));
+    }
+
+    @Test
+    public void copiesTheListsAndTheCutFieldsOfAnEvent() {
+        SecurityEvent event = plainEvent().detailList("roles", java.util.List.of("a", "b")).truncated("target").build();
+
+        SecurityEvent copy = event.toBuilder().build();
+
+        assertEquals(EventJson.toLine(event, "i", "n"), EventJson.toLine(copy, "i", "n"));
+        assertEquals(java.util.List.of("a", "b"), copy.getDetailLists().get("roles"));
+        assertTrue(copy.getTruncated().contains("target"));
     }
 }

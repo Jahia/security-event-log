@@ -24,6 +24,10 @@ public class JcrEventMapperTest {
         return new ObservedChange(ObservedChange.Action.NODE_REMOVED, path, Arrays.asList(types));
     }
 
+    private static ObservedChange reordered(String path, String... types) {
+        return new ObservedChange(ObservedChange.Action.NODE_REORDERED, path, Arrays.asList(types));
+    }
+
     private static ObservedChange property(String path, String... types) {
         return new ObservedChange(ObservedChange.Action.PROPERTY_CHANGED, path, Arrays.asList(types));
     }
@@ -74,7 +78,8 @@ public class JcrEventMapperTest {
         assertEquals("USER_PASSWORD_CHANGED", events.get(0).getEventType());
         assertEquals("USER_LOCK_CHANGED", events.get(1).getEventType());
         assertEquals("USER_UPDATED", events.get(2).getEventType());
-        assertEquals("j:email,j:lastName", events.get(2).getDetail().get("properties"));
+        assertEquals(List.of("j:email", "j:lastName"), events.get(2).getDetailLists().get("properties"));
+        assertFalse(events.get(2).getDetail().containsKey("properties"));
     }
 
     @Test
@@ -122,9 +127,23 @@ public class JcrEventMapperTest {
     }
 
     @Test
-    public void ignoresAMemberNodeThatOnlyChanges() {
-        assertTrue(map(property("/groups/g/j:members/users/bob/j:member", "jnt:member")).isEmpty());
+    public void ignoresAMemberNodeWithNoChangeOfItsPrincipal() {
+        assertTrue(map(property("/groups/g/j:members/users/bob/jcr:lastModified", "jnt:member")).isEmpty());
         assertTrue(map(added("/somewhere/else", "jnt:member")).isEmpty());
+    }
+
+    @Test
+    public void reportsAMemberNodeWhosePrincipalChanges() {
+        // Jahia reads the member from the reference of the node, and not from the name of the node.
+        List<MappedChange> mapped = JcrEventMapper.map(Arrays.asList(
+                property("/groups/editors/j:members/users/ab/cd/bob/j:member", "jnt:member")));
+
+        assertEquals(1, mapped.size());
+        SecurityEvent event = mapped.get(0).getEvent().build();
+        assertEquals("GROUP_MEMBER_CHANGED", event.getEventType());
+        assertEquals("editors", event.getTarget());
+        assertEquals("/groups/editors", event.getPath());
+        assertTrue(mapped.get(0).isNodeExists());
     }
 
     @Test
@@ -159,8 +178,24 @@ public class JcrEventMapperTest {
     }
 
     @Test
-    public void ignoresTheEntriesThatJahiaDerivesFromTheRealOnes() {
-        assertTrue(map(added("/sites/acme/j:acl/REF_x", "jnt:externalAce")).isEmpty());
+    public void reportsAnEntryThatJahiaDerivesFromARealOneAndSaysThatItIsDerived() {
+        String derived = "/sites/acme/j:acl/REF_editor_currentSite-access_u_bob";
+
+        // A save can change a derived entry with no change of a real one: such a save must leave a line too.
+        SecurityEvent added = single(added(derived, "jnt:externalAce", "jnt:ace"));
+        SecurityEvent declaredOnly = single(removed(derived, "jnt:externalAce"));
+        SecurityEvent real = single(added("/sites/acme/j:acl/GRANT_u_bob", "jnt:ace"));
+
+        assertEquals("ACL_ENTRY_ADDED", added.getEventType());
+        assertEquals("true", added.getDetail().get("derived"));
+        assertEquals("/sites/acme", added.getPath());
+        assertEquals("ACL_ENTRY_REMOVED", declaredOnly.getEventType());
+        assertEquals("true", declaredOnly.getDetail().get("derived"));
+        assertFalse(real.getDetail().containsKey("derived"));
+    }
+
+    @Test
+    public void ignoresATechnicalPropertyOfAnEntry() {
         assertTrue(map(property("/sites/acme/home/j:acl/GRANT_u_bob/jcr:lastModified", "jnt:ace")).isEmpty());
     }
 
@@ -191,16 +226,110 @@ public class JcrEventMapperTest {
     @Test
     public void reportsANodeThatOneSaveRemovesAndAddsAgainAsAChange() {
         String ace = "/sites/acme/home/j:acl/GRANT_u_bob";
-        String member = "/groups/editors/j:members/users/ab/cd/bob";
 
         List<MappedChange> entry = JcrEventMapper.map(Arrays.asList(removed(ace, "jnt:ace"), added(ace, "jnt:ace")));
         SecurityEvent group = single(removed("/groups/editors", "jnt:group"), added("/groups/editors", "jnt:group"));
 
         assertEquals(1, entry.size());
         assertEquals("ACL_ENTRY_CHANGED", entry.get(0).getEvent().build().getEventType());
+        assertEquals("true", entry.get(0).getEvent().build().getDetail().get("replaced"));
         assertTrue(entry.get(0).isNodeExists());
         assertEquals("GROUP_UPDATED", group.getEventType());
-        assertTrue(map(removed(member, "jnt:member"), added(member, "jnt:member")).isEmpty());
+        assertEquals("true", group.getDetail().get("replaced"));
+        assertFalse(single(property("/groups/editors/j:hidden", "jnt:group")).getDetail().containsKey("replaced"));
+    }
+
+    @Test
+    public void reportsAMemberNodeThatOneSaveRemovesAndAddsAgain() {
+        String member = "/groups/editors/j:members/users/ab/cd/bob";
+
+        List<MappedChange> mapped = JcrEventMapper.map(Arrays.asList(removed(member, "jnt:member"), added(member, "jnt:member")));
+
+        // The new node can name another principal: the member is recorded again.
+        assertEquals(1, mapped.size());
+        SecurityEvent event = mapped.get(0).getEvent().build();
+        assertEquals("GROUP_MEMBER_ADDED", event.getEventType());
+        assertEquals("editors", event.getTarget());
+        assertEquals("bob", event.getDetail().get("memberName"));
+        assertEquals("true", event.getDetail().get("replaced"));
+        assertTrue(mapped.get(0).isNodeExists());
+    }
+
+    @Test
+    public void reportsThePasswordAndTheLockOfAUserNodeThatOneSaveRemovesAndAddsAgain() {
+        List<MappedChange> mapped = JcrEventMapper.map(Arrays.asList(removed(BOB, "jnt:user"), added(BOB, "jnt:user"),
+                property(BOB + "/j:email", "jnt:user")));
+
+        // The new node can hold another password and another lock state.
+        assertEquals(3, mapped.size());
+        assertEquals("USER_PASSWORD_CHANGED", mapped.get(0).getEvent().build().getEventType());
+        assertEquals("USER_LOCK_CHANGED", mapped.get(1).getEvent().build().getEventType());
+        assertEquals("USER_UPDATED", mapped.get(2).getEvent().build().getEventType());
+        for (MappedChange change : mapped) {
+            assertEquals("true", change.getEvent().build().getDetail().get("replaced"));
+            assertEquals("bob", change.getEvent().build().getTarget());
+            assertTrue(change.isNodeExists());
+        }
+        assertEquals(List.of("j:email"), mapped.get(2).getEvent().build().getDetailLists().get("properties"));
+    }
+
+    @Test
+    public void reportsNoEventForANodeThatOnlyChangesItsPlaceAmongItsSiblings() {
+        String member = "/groups/editors/j:members/users/ab/cd/bob";
+        String ace = "/sites/acme/home/j:acl/GRANT_u_bob";
+
+        // The repository reports a new order as a removal, an addition and a move of the same node.
+        assertTrue(map(removed(BOB, "jnt:user"), added(BOB, "jnt:user"), reordered(BOB, "jnt:user")).isEmpty());
+        assertTrue(map(removed(member, "jnt:member"), added(member, "jnt:member"), reordered(member, "jnt:member")).isEmpty());
+        assertTrue(map(removed(ace, "jnt:ace"), added(ace, "jnt:ace"), reordered(ace, "jnt:ace")).isEmpty());
+        assertTrue(map(reordered("/roles/editor", "jnt:role"), removed("/roles/editor", "jnt:role"),
+                added("/roles/editor", "jnt:role")).isEmpty());
+    }
+
+    @Test
+    public void stillReportsAPropertyOfANodeThatAlsoChangesItsPlace() {
+        SecurityEvent event = single(removed(BOB, "jnt:user"), added(BOB, "jnt:user"), reordered(BOB, "jnt:user"),
+                property(BOB + "/j:email", "jnt:user"));
+
+        assertEquals("USER_UPDATED", event.getEventType());
+        assertFalse(event.getDetail().containsKey("replaced"));
+    }
+
+    @Test
+    public void readsTheGroupOfAMemberBeforeTheFirstMembersFolderAsJahiaDoes() {
+        // A members folder accepts other members folders. Jahia gives the membership of the first group of the path.
+        SecurityEvent event = single(added("/groups/administrators/j:members/x/j:members/users/ab/cd/bob", "jnt:member"));
+
+        assertEquals("administrators", event.getTarget());
+        assertEquals("/groups/administrators", event.getPath());
+        assertEquals("bob", event.getDetail().get("memberName"));
+    }
+
+    @Test
+    public void reportsTwoEventsWhenOneSavePutsANodeOfAnotherKindAtThePathOfARemovedNode() {
+        List<SecurityEvent> events = map(removed("/x/thing", "jnt:user"), added("/x/thing", "jnt:group"));
+
+        assertEquals(2, events.size());
+        assertEquals("USER_DELETED", events.get(0).getEventType());
+        assertEquals("GROUP_CREATED", events.get(1).getEventType());
+    }
+
+    @Test
+    public void asksToCheckARoleUpdateThatOnlyAChildNodeGives() {
+        List<MappedChange> fromChild = JcrEventMapper.map(Arrays.asList(added(EDITOR + "/currentSite-access", EXTERNAL)));
+        List<MappedChange> fromRole = JcrEventMapper.map(Arrays.asList(property(EDITOR + "/j:permissionNames", "jnt:role"),
+                added(EDITOR + "/currentSite-access", EXTERNAL)));
+
+        // Nothing in the first save says that the parent node is a role.
+        assertTrue(fromChild.get(0).isRoleToVerify());
+        assertFalse(fromRole.get(0).isRoleToVerify());
+    }
+
+    @Test
+    public void reportsNoRoleUpdateForAnyTechnicalPropertyOfTheRepository() {
+        String scope = EDITOR + "/currentSite-access";
+
+        assertTrue(map(property(scope + "/jcr:mixinTypes", EXTERNAL), property(scope + "/jcr:lockOwner", EXTERNAL)).isEmpty());
     }
 
     @Test
@@ -212,7 +341,7 @@ public class JcrEventMapperTest {
         SecurityEvent updated = single(property(role + "/j:permissionNames", "jnt:role"));
         assertEquals("ROLE_UPDATED", updated.getEventType());
         assertEquals("editor", updated.getTarget());
-        assertEquals("j:permissionNames", updated.getDetail().get("properties"));
+        assertEquals(List.of("j:permissionNames"), updated.getDetailLists().get("properties"));
     }
 
     @Test
@@ -227,10 +356,10 @@ public class JcrEventMapperTest {
         assertEquals("api-token", created.getCategory());
         assertEquals("bob", created.getTarget());
         assertEquals("ci-token", created.getDetail().get("tokenName"));
-        assertFalse(created.getDetail().containsKey("properties"));
+        assertFalse(created.getDetailLists().containsKey("properties"));
         assertEquals("API_TOKEN_DELETED", deleted.getEventType());
         assertEquals("API_TOKEN_UPDATED", updated.getEventType());
-        assertEquals("active", updated.getDetail().get("properties"));
+        assertEquals(List.of("active"), updated.getDetailLists().get("properties"));
     }
 
     private static final String EDITOR = "/roles/editor";
@@ -247,8 +376,8 @@ public class JcrEventMapperTest {
         assertEquals("access-control", event.getCategory());
         assertEquals("editor", event.getTarget());
         assertEquals(EDITOR, event.getPath());
-        assertEquals("currentSite-access", event.getDetail().get("externalPermissions"));
-        assertFalse(event.getDetail().containsKey("properties"));
+        assertEquals(List.of("currentSite-access"), event.getDetailLists().get("externalPermissions"));
+        assertFalse(event.getDetailLists().containsKey("properties"));
     }
 
     @Test
@@ -260,10 +389,10 @@ public class JcrEventMapperTest {
 
         assertEquals("ROLE_UPDATED", changed.getEventType());
         assertEquals("editor", changed.getTarget());
-        assertEquals("currentSite-access", changed.getDetail().get("externalPermissions"));
+        assertEquals(List.of("currentSite-access"), changed.getDetailLists().get("externalPermissions"));
         assertEquals("ROLE_UPDATED", removed.getEventType());
         assertEquals(EDITOR, removed.getPath());
-        assertEquals("currentSite-access", removed.getDetail().get("externalPermissions"));
+        assertEquals(List.of("currentSite-access"), removed.getDetailLists().get("externalPermissions"));
     }
 
     @Test
@@ -277,7 +406,7 @@ public class JcrEventMapperTest {
 
         assertTrue(technicalOnly.toString(), technicalOnly.isEmpty());
         assertEquals("ROLE_UPDATED", withARealChange.getEventType());
-        assertEquals("currentSite-access", withARealChange.getDetail().get("externalPermissions"));
+        assertEquals(List.of("currentSite-access"), withARealChange.getDetailLists().get("externalPermissions"));
     }
 
     @Test
@@ -287,8 +416,8 @@ public class JcrEventMapperTest {
                 added(EDITOR + "/jcr:system-access", EXTERNAL));
 
         assertEquals("ROLE_UPDATED", event.getEventType());
-        assertEquals("j:permissionNames", event.getDetail().get("properties"));
-        assertEquals("currentSite-access,jcr:system-access", event.getDetail().get("externalPermissions"));
+        assertEquals(List.of("j:permissionNames"), event.getDetailLists().get("properties"));
+        assertEquals(List.of("currentSite-access", "jcr:system-access"), event.getDetailLists().get("externalPermissions"));
     }
 
     @Test
@@ -300,9 +429,9 @@ public class JcrEventMapperTest {
         SecurityEvent deleted = single(removed(scope, EXTERNAL), removed(EDITOR, "jnt:role"));
 
         assertEquals("ROLE_CREATED", created.getEventType());
-        assertTrue(created.getDetail().isEmpty());
+        assertTrue(created.getDetail().isEmpty() && created.getDetailLists().isEmpty());
         assertEquals("ROLE_DELETED", deleted.getEventType());
-        assertTrue(deleted.getDetail().isEmpty());
+        assertTrue(deleted.getDetail().isEmpty() && deleted.getDetailLists().isEmpty());
     }
 
     @Test

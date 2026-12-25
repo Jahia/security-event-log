@@ -79,8 +79,15 @@ format that the test image cannot read.
 - Write one JSON line for each event, in printable ASCII only. Every value goes through `EventJson`.
 - Keep the schema stable: the names and the order of the fields. A change of the format needs a new
   value of `schemaVersion` (`EventNames.SCHEMA_VERSION`).
+- Write a list as a JSON array with `detailList`, never as one text with a separator. Add no mark to
+  a value that the module cuts: `EventJson` names the cut field in the `truncated` field.
+- Read what Jahia applies, not what a name says. A user who can write a node chooses its name. The
+  principal of a member node or of an access control entry therefore comes from its properties.
 - A failure of the log never fails a request, a save or a login.
-- A lost event is counted and reported. Never drop one without a count.
+- A lost event is counted and reported, so never drop one without a count. A collector that catches
+  an exception calls `SecurityEventLog.recordLoss()`.
+- The manifest of the JAR never names a folder or an account of the build machine. The build checks
+  the header `Jahia-Source-Folders` in the `verify` phase.
 - Use OSGi Declarative Services only. No Spring.
 - The default `.cfg` file starts with the exact line `# default configuration - won't be overridden`.
 - Some unit tests compare `README.md` with the code, so an edit of the README can fail the build.

@@ -2,6 +2,9 @@ package org.jahia.community.securityeventlog.context;
 
 import org.jahia.community.securityeventlog.config.Settings;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import javax.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.util.Collections;
@@ -15,6 +18,7 @@ import java.util.List;
  */
 public final class ClientIpResolver {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ClientIpResolver.class);
     private static final String SEPARATOR = ",";
 
     private ClientIpResolver() {
@@ -33,6 +37,23 @@ public final class ClientIpResolver {
             return remote;
         }
         return fromHeader(remote, headerOf(request, headerName), settings.getTrustedProxies());
+    }
+
+    /**
+     * A header that cannot be read must never fail a request or lose an event: the address of the
+     * connection is the answer then.
+     *
+     * @param request  the request
+     * @param settings the settings in force
+     * @return the address of the client, or the address of the connection
+     */
+    public static String resolveSafely(HttpServletRequest request, Settings settings) {
+        try {
+            return resolve(request, settings);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Cannot read the address of the client from the request: the address of the connection is used", e);
+            return request.getRemoteAddr();
+        }
     }
 
     /**

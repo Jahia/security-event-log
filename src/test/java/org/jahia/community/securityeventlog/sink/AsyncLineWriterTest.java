@@ -157,10 +157,68 @@ public class AsyncLineWriterTest {
 
         writer.offer("one");
         writer.offer("two");
-        writer.stop(5_000);
+        long unreported = writer.stop(5_000);
 
         assertTrue(sink.lines.isEmpty());
         assertEquals(2, writer.lostCount());
+        // The file could not get the report either: the caller gets the count for the next writer.
+        assertEquals(2, unreported);
+    }
+
+    @Test
+    public void tellsNoLossWhenItWroteEveryLineBeforeItStopped() {
+        MemorySink sink = new MemorySink();
+        AsyncLineWriter writer = new AsyncLineWriter(sink, 10, count -> "lost " + count);
+        writer.start();
+        writer.offer("one");
+
+        assertEquals(0, writer.stop(5_000));
+    }
+
+    @Test
+    public void countsTheLinesThatStillWaitWhenTheTimeToStopIsOver() throws InterruptedException {
+        MemorySink sink = new MemorySink();
+        sink.blocking = true;
+        AsyncLineWriter writer = new AsyncLineWriter(sink, 10, count -> "lost " + count);
+        writer.start();
+        // The first line leaves the queue and holds the writer thread in the sink.
+        writer.offer("one");
+        assertTrue(sink.entered.await(5, TimeUnit.SECONDS));
+        writer.offer("two");
+        writer.offer("three");
+
+        long unreported = writer.stop(1);
+
+        // Nobody writes the two lines that waited: they are lost, and the caller knows how many.
+        assertEquals(2, unreported);
+        assertEquals(2, writer.lostCount());
+        assertFalse(sink.lines.contains("two"));
+        assertFalse(sink.lines.contains("three"));
+        assertTrue(sink.closedOnce.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
+    public void countsTheLinesOfAWriterWhoseThreadDoesNotRun() {
+        AsyncLineWriter writer = new AsyncLineWriter(new MemorySink(), 10, count -> "lost " + count);
+        // The thread never started: nobody writes the lines, and the caller must know how many.
+        writer.offer("one");
+        writer.offer("two");
+
+        assertEquals(2, writer.stop(1));
+    }
+
+    @Test
+    public void addsTheLossesOfAnEarlierWriterToItsFirstReport() {
+        MemorySink sink = new MemorySink();
+        AsyncLineWriter writer = new AsyncLineWriter(sink, 10, count -> "lost " + count);
+        writer.countLost(3);
+        writer.countLost(0);
+        writer.start();
+
+        writer.offer("one");
+        writer.stop(5_000);
+
+        assertEquals(List.of("one", "lost 3"), sink.lines);
     }
 
     @Test

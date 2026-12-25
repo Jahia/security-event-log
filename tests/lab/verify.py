@@ -57,9 +57,12 @@ EXPECTED = [
 
 
 def field(event, name):
+    """The value of a field. A list of the detail with one item gives that item."""
     value = event
     for part in name.split("."):
         value = value.get(part) if isinstance(value, dict) else None
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
     return value
 
 

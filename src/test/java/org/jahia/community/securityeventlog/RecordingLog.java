@@ -11,10 +11,21 @@ public final class RecordingLog implements SecurityEventLog {
 
     private final List<SecurityEvent> events = new ArrayList<>();
     private Settings settings = Settings.parse(null);
+    private int losses;
 
     @Override
     public void recordEvent(SecurityEvent event) {
         events.add(event);
+    }
+
+    @Override
+    public void recordLoss() {
+        losses++;
+    }
+
+    /** @return the number of events that the collectors reported as lost */
+    public int losses() {
+        return losses;
     }
 
     @Override

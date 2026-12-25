@@ -7,6 +7,8 @@ import org.osgi.service.cm.ConfigurationEvent;
 import org.osgi.service.cm.SynchronousConfigurationListener;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Records the OSGi configurations that change or are deleted. The log names the configuration, and
@@ -14,6 +16,8 @@ import org.osgi.service.component.annotations.Reference;
  */
 @Component(service = SynchronousConfigurationListener.class, immediate = true)
 public class ConfigurationCollector implements SynchronousConfigurationListener {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ConfigurationCollector.class);
 
     static final String EVENT_UPDATED = "OSGI_CONFIG_UPDATED";
     static final String EVENT_DELETED = "OSGI_CONFIG_DELETED";
@@ -31,10 +35,16 @@ public class ConfigurationCollector implements SynchronousConfigurationListener 
         if (eventType == null) {
             return;
         }
-        eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_CONFIGURATION, EventNames.SOURCE_OSGI)
-                .target(event.getPid())
-                .detail("factoryPid", event.getFactoryPid())
-                .build());
+        try {
+            eventLog.recordEvent(SecurityEvent.builder(eventType, EventNames.CATEGORY_CONFIGURATION, EventNames.SOURCE_OSGI)
+                    .target(event.getPid())
+                    .detail("factoryPid", event.getFactoryPid())
+                    .build());
+        } catch (RuntimeException e) {
+            // The configuration service catches an exception of a listener: the event must be counted here.
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record a change of a configuration in the security event log: the event is counted as lost", e);
+        }
     }
 
     static String eventTypeOf(int configurationEventType) {

@@ -8,7 +8,12 @@ final class ObservedChange {
 
     /** What happened to the item of a change. */
     enum Action {
-        NODE_ADDED, NODE_REMOVED, PROPERTY_CHANGED
+        NODE_ADDED, NODE_REMOVED, PROPERTY_CHANGED,
+        /**
+         * The node has a new place among its siblings. The repository also reports a removal and an
+         * addition of the node, at the same path, for such a change.
+         */
+        NODE_REORDERED
     }
 
     private final Action action;

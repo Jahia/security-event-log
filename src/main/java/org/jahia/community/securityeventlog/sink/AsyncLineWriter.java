@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +19,7 @@ import java.util.function.Supplier;
  * The queue has a size limit. When it is full, a line is counted and left out, and the writer
  * reports the count in the log: a loss is never silent. The first report comes as soon as the thread
  * is free. While lines still wait, the next one comes after {@link #LOSS_REPORT_INTERVAL_MILLIS}.
+ * A writer that stops gives the count that its file does not report, and the next writer reports it.
  */
 public final class AsyncLineWriter {
 
@@ -28,6 +30,8 @@ public final class AsyncLineWriter {
     private static final long ERROR_PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
     /** While lines wait, the file gets one loss report in this time at most. */
     static final long LOSS_REPORT_INTERVAL_MILLIS = 5_000;
+    /** After the time to stop is over, the thread gets this time to end the write that it is in. */
+    private static final long INTERRUPT_GRACE_MILLIS = 1_000;
 
     private final BlockingQueue<String> queue;
     private final LineSink sink;
@@ -35,6 +39,8 @@ public final class AsyncLineWriter {
     private final AtomicLong lost = new AtomicLong();
     /** A plain field: the code that reads and writes it must run when the server has no memory left. */
     private volatile boolean running = true;
+    /** True when the time to stop is over: the thread writes no more report, and the caller has the count. */
+    private volatile boolean abandoned;
     private final Thread thread;
     private final LongSupplier clock;
     private final Runnable errorPause;
@@ -104,27 +110,56 @@ public final class AsyncLineWriter {
         lost.incrementAndGet();
     }
 
+    /**
+     * Counts events that another writer lost and that no file reports, so that the next loss report
+     * includes them.
+     *
+     * @param count the number of events; zero or less counts nothing
+     */
+    public void countLost(long count) {
+        if (count > 0) {
+            lost.addAndGet(count);
+        }
+    }
+
     /** @return the number of lines that are lost and not yet reported in the log */
     public long lostCount() {
         return lost.get();
     }
 
     /**
-     * Stops the writer: it writes the lines that wait, then closes the sink.
+     * Stops the writer: it writes the lines that wait, then closes the sink. When the time is over,
+     * the lines that still wait are lost: the writer counts them, and its file gets no report.
      *
      * @param timeoutMillis the longest time to wait for the lines that wait
+     * @return the number of events that are lost and that the file of this writer does not report:
+     *         the caller gives it to the next writer, or keeps it
      */
-    public void stop(long timeoutMillis) {
+    public long stop(long timeoutMillis) {
         running = false;
+        join(timeoutMillis);
+        boolean alive = thread.isAlive();
+        abandoned = alive;
+        // Nobody writes the lines that still wait: the thread is late, or it ended, or it never started.
+        int waiting = queue.drainTo(new ArrayList<>());
+        if (waiting > 0) {
+            lost.addAndGet(waiting);
+            LOGGER.error("The security event log did not write every line before it stopped: {} line(s) are lost",
+                    waiting);
+        }
+        if (alive) {
+            thread.interrupt();
+            // The write that the thread is in ends or fails, and a failure is one more loss to count.
+            join(INTERRUPT_GRACE_MILLIS);
+        }
+        return lost.get();
+    }
+
+    private void join(long millis) {
         try {
-            thread.join(timeoutMillis);
+            thread.join(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-        if (thread.isAlive()) {
-            LOGGER.error("The security event log did not write every line before it stopped: {} line(s) still wait",
-                    queue.size());
-            thread.interrupt();
         }
     }
 
@@ -159,7 +194,7 @@ public final class AsyncLineWriter {
                 write(line);
                 handled = true;
             }
-            if (isLossReportDue()) {
+            if (!abandoned && isLossReportDue()) {
                 reportLoss();
             }
         } catch (RuntimeException | Error e) {
@@ -185,7 +220,8 @@ public final class AsyncLineWriter {
             }
             long unreported = lost.get();
             if (unreported > 0) {
-                LOGGER.error("The security event log stops with {} lost event(s) that its file does not report", unreported);
+                LOGGER.error("The security event log stops with {} lost event(s) that its file does not report: "
+                        + "the next start of the log reports them", unreported);
             }
         } finally {
             sink.close();
