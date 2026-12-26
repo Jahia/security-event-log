@@ -18,3 +18,4 @@ coverage/
 yarn-error.log
 # The cache of the Module Federation build
 .__*
+tests/screen-reader/out/
