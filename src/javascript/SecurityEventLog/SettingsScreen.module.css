@@ -171,7 +171,9 @@
     font-weight: 600;
 }
 
+/* A term can have two descriptions: each one stays in the column of the descriptions. */
 .sel_facts dd {
+    grid-column: 2;
     margin: 0;
     overflow-wrap: anywhere;
 }
@@ -179,10 +181,6 @@
 .sel_facts dd [data-sel-role='file-permissions'],
 .sel_facts dd[data-sel-role='log-file'] {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.sel_factNote {
-    display: block;
 }
 
 /* The text of each message says what it is: the colours of its kind add nothing that the text lacks. */
@@ -323,6 +321,11 @@
     }
 
     .sel_facts dd {
+        grid-column: 1;
+    }
+
+    .sel_facts dd:last-of-type,
+    .sel_facts dd:has(+ dt) {
         margin-bottom: 8px;
     }
 }

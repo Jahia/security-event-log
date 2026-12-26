@@ -55,9 +55,11 @@ describe('the settings screen', () => {
         expect(role('log-file').textContent).toBe('/var/log/jahia/security-events.log');
         expect(role('file-permissions').textContent).toBe('rw-------');
         expect(role('file-access').textContent).toBe('Only the system account of Jahia can read the files.');
-        // A screen reader reads the two texts as one: a space keeps the words apart.
-        expect(role('file-permissions').parentElement.textContent)
-            .toBe('rw------- Only the system account of Jahia can read the files.');
+        // A screen reader reads one description as one text, with no pause between its parts.
+        // The permissions and their note are two descriptions of the same term.
+        expect(role('file-access').tagName).toBe('DD');
+        expect(role('file-permissions').closest('dd').textContent).toBe('rw-------');
+        expect(role('file-access').previousElementSibling).toBe(role('file-permissions').closest('dd'));
         expect(field('directory')).toBeNull();
         expect(field('fileName')).toBeNull();
         expect(field('filePermissions')).toBeNull();
