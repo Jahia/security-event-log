@@ -1,4 +1,10 @@
-# The module needs no site and no other module. The scripts of @jahia/cypress install the module
-# itself, from the artifacts folder, after this manifest.
+# The module needs no site. Its administration screen needs app-shell 4.1.0, and Jahia 8.2.3 has
+# app-shell 3.4.1: this manifest installs the newer version first. The scripts of @jahia/cypress
+# install the module itself, from the artifacts folder, after this manifest.
 - karafCommand: "log:log 'security-event-log: start of the provisioning of the tests'"
+- addMavenRepository: 'https://devtools.jahia.com/nexus/content/groups/public/@id=Public'
+- installOrUpgradeBundle:
+      - 'mvn:org.jahia.modules/app-shell/4.1.0'
+  autoStart: true
+  uninstallPreviousVersion: true
 - karafCommand: "log:log 'security-event-log: end of the provisioning of the tests'"
