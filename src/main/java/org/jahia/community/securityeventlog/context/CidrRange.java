@@ -43,6 +43,16 @@ public final class CidrRange {
         return new CidrRange(bytes, prefix, trimmed);
     }
 
+    /** @return the number of bits that an address must share with this range */
+    public int getPrefixLength() {
+        return prefixLength;
+    }
+
+    /** @return the number of bits of an address of this range: 32 for IPv4, 128 for IPv6 */
+    public int getAddressBits() {
+        return network.length * BITS_PER_BYTE;
+    }
+
     private static int parsePrefix(String text, int maxPrefix) {
         try {
             int prefix = Integer.parseInt(text);

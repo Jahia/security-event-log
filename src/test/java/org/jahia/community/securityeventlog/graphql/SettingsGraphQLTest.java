@@ -123,8 +123,16 @@ public class SettingsGraphQLTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Dictionary<String, Object>> written = ArgumentCaptor.forClass(Dictionary.class);
         verify(configuration).update(written.capture());
+        // Each argument goes to its own key: three of them are numbers that a swap would not show.
         assertEquals("false", written.getValue().get("enabled"));
+        assertEquals("10", written.getValue().get("maxFileSizeMb"));
+        assertEquals("90", written.getValue().get("retentionDays"));
+        assertEquals("4096", written.getValue().get("maxTotalSizeMb"));
+        assertEquals("500", written.getValue().get("queueSize"));
+        assertEquals("X-Forwarded-For", written.getValue().get("clientIpHeader"));
+        assertEquals("10.0.0.0/8, ::1", written.getValue().get("trustedProxies"));
         assertEquals("", written.getValue().get("watchedRequests"));
+        assertEquals("false", written.getValue().get("logFailedLoginName"));
         assertEquals("/data/audit", written.getValue().get("directory"));
         verify(eventLog).recordEvent(any(SecurityEvent.class));
     }

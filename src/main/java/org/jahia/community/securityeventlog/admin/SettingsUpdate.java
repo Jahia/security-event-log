@@ -3,6 +3,7 @@ package org.jahia.community.securityeventlog.admin;
 import org.jahia.community.securityeventlog.config.Settings;
 import org.jahia.community.securityeventlog.config.WatchedRequest;
 import org.jahia.community.securityeventlog.context.CidrRange;
+import org.jahia.community.securityeventlog.json.FieldCleaner;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -10,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The values that an administrator asks to store. A value that is null keeps what is stored. The
@@ -18,15 +21,31 @@ import java.util.function.Predicate;
  */
 public final class SettingsUpdate {
 
-    /** The largest number of entries of a list. */
-    public static final int MAX_ITEMS = 100;
+    /**
+     * The limits of a list are the ones of a list in a line of the log. The event of a save gives the
+     * old list and the new one, and a list that the line cuts could hide an entry.
+     */
+    public static final int MAX_ITEMS = FieldCleaner.MAX_LIST_ITEMS;
     /** The longest entry of a list. */
-    public static final int MAX_ITEM_LENGTH = 512;
+    public static final int MAX_ITEM_LENGTH = FieldCleaner.MAX_VALUE_LENGTH;
+    /** The largest number of characters of the entries of a list together. */
+    public static final int MAX_LIST_LENGTH = FieldCleaner.MAX_LIST_LENGTH;
+    /** A trusted range shares at least these bits: a shorter prefix would trust nearly every address. */
+    public static final int MIN_IPV4_PREFIX = 8;
+    public static final int MIN_IPV6_PREFIX = 16;
 
     private static final String LIST_SEPARATOR = ",";
     private static final String STORED_SEPARATOR = ", ";
-    private static final char FIRST_PRINTABLE = ' ';
-    private static final char LAST_PRINTABLE = '~';
+    private static final int IPV4_BITS = 32;
+    /** The event types that start with this text are the ones of the log itself. */
+    private static final String OWN_TYPE_PREFIX = "AUDIT_";
+    /**
+     * A rule that a web caller stores: a type, a method, a path and a condition, with letters, digits
+     * and a few signs only. Felix replaces ${...} in a configuration file by a system property or an
+     * environment variable, and a backslash starts an escape: a rule never holds these characters.
+     */
+    private static final Pattern RULE = Pattern.compile(
+            "[A-Z][A-Z0-9_]*:(?:\\*|[A-Za-z]{1,16}):/[A-Za-z0-9._~/%-]*(?:\\?([A-Za-z0-9_.-]{1,64})=[A-Za-z0-9_.-]{1,64})?");
 
     /** The value of each key of the update, in the order of the configuration file: a text or a list of texts. */
     private final Map<String, Object> values;
@@ -78,35 +97,51 @@ public final class SettingsUpdate {
         return errors;
     }
 
+    /** One error with no entry when the list is too long, or one error for each entry that is not valid. */
     private void validateList(String key, List<SettingsError> errors) {
         List<String> items = listOf(key);
-        if (items.size() > MAX_ITEMS) {
+        int length = 0;
+        for (String item : items) {
+            length += item.length();
+        }
+        if (items.size() > MAX_ITEMS || length > MAX_LIST_LENGTH) {
             errors.add(new SettingsError(key, null));
             return;
         }
-        Predicate<String> parses = Settings.KEY_TRUSTED_PROXIES.equals(key)
-                ? item -> CidrRange.parse(item) != null
-                : item -> WatchedRequest.parse(item) != null;
+        Predicate<String> accepts = Settings.KEY_TRUSTED_PROXIES.equals(key)
+                ? SettingsUpdate::isTrustedRange
+                : SettingsUpdate::isRule;
         for (String item : items) {
-            if (item.length() > MAX_ITEM_LENGTH || !isPlain(item) || !parses.test(item)) {
-                errors.add(new SettingsError(key, item.length() > MAX_ITEM_LENGTH ? null : item));
-                return;
+            if (item.length() > MAX_ITEM_LENGTH) {
+                errors.add(new SettingsError(key, null));
+            } else if (item.contains(LIST_SEPARATOR) || !accepts.test(item)) {
+                errors.add(new SettingsError(key, item));
             }
         }
     }
 
-    /** An entry holds printable ASCII only, and not the character that separates two entries. */
-    private static boolean isPlain(String item) {
-        if (item.contains(LIST_SEPARATOR)) {
+    /** An address or a range, and not a range that holds nearly every address. */
+    private static boolean isTrustedRange(String item) {
+        CidrRange range = CidrRange.parse(item);
+        if (range == null) {
             return false;
         }
-        for (int i = 0; i < item.length(); i++) {
-            char c = item.charAt(i);
-            if (c < FIRST_PRINTABLE || c > LAST_PRINTABLE) {
-                return false;
-            }
+        int shortest = range.getAddressBits() == IPV4_BITS ? MIN_IPV4_PREFIX : MIN_IPV6_PREFIX;
+        return range.getPrefixLength() >= shortest;
+    }
+
+    /**
+     * A rule that the module reads, written with the characters of {@link #RULE} only. The rule does
+     * not take an event type of the log itself. Its condition does not name a secret, because the
+     * value of the condition goes to the log when the rule changes.
+     */
+    private static boolean isRule(String item) {
+        Matcher matcher = RULE.matcher(item);
+        if (!matcher.matches() || WatchedRequest.parse(item) == null || item.startsWith(OWN_TYPE_PREFIX)) {
+            return false;
         }
-        return true;
+        String parameter = matcher.group(1);
+        return parameter == null || !FieldCleaner.isSecretKey(parameter);
     }
 
     /** Builds an update. The keys keep the order of the configuration file, whatever the order of the calls. */

@@ -4,6 +4,7 @@ import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.config.Settings;
+import org.jahia.community.securityeventlog.json.FieldCleaner;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
@@ -233,6 +234,129 @@ public class SettingsServiceTest {
     }
 
     @Test
+    public void namesEachEntryOfAListThatIsNotValid() {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder()
+                .trustedProxies(Arrays.asList("proxy.local", "10.0.0.0/8", "10.0.0.0/99")).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("proxy.local", "10.0.0.0/99"), itemsOf(result, "trustedProxies"));
+    }
+
+    @Test
+    public void refusesARuleWithACharacterThatTheConfigurationFileGivesAMeaningTo() throws IOException {
+        store();
+
+        // Felix replaces ${...} in a configuration file by a system property or an environment variable.
+        for (String rule : Arrays.asList("ABC:GET:/x${env:HOME}", "ABC:GET:/x$a", "ABC:GET:/{x}", "ABC:GET:/x\\y",
+                "ABC:G${a}:/x", "ABC:GET:/x y", "ABC:GET:/x#y", "ABC:GET:/x?a=b?c=d")) {
+            SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(Collections.singletonList(rule)).build());
+
+            assertFalse(rule, result.isSaved());
+            assertEquals(rule, Collections.singletonList(rule), itemsOf(result, "watchedRequests"));
+        }
+        verify(configuration, never()).update(any());
+    }
+
+    @Test
+    public void acceptsTheDefaultRulesAndTheUsualCharactersOfAPath() throws IOException {
+        store("watchedRequests", "");
+
+        SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(Arrays.asList(
+                "PROVISIONING_API_CALL:POST:/modules/api/provisioning",
+                "GROOVY_CONSOLE_EXECUTION:*:/modules/tools/groovyConsole.jsp?runScript=true",
+                "TOOLS_2:get:/modules/tools/a_b-c.d~e/%20x/")).build());
+
+        assertTrue(result.isSaved());
+        assertEquals(Collections.singletonList("watchedRequests"), result.getChangedKeys());
+    }
+
+    @Test
+    public void refusesARuleThatTakesANameOfTheLogItself() {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder()
+                .watchedRequests(Arrays.asList("AUDIT_LOG_STOPPED:GET:/x", "AUDIT_X:GET:/y", "AUDITOR_PAGE:GET:/z")).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("AUDIT_LOG_STOPPED:GET:/x", "AUDIT_X:GET:/y"), itemsOf(result, "watchedRequests"));
+    }
+
+    @Test
+    public void refusesARuleWhoseConditionNamesASecret() {
+        store();
+        // The value of a condition goes to the log with the rule, when the rule changes.
+        String rule = "TOOL_CALL:GET:/x?" + "token" + "=abc123";
+
+        SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(Collections.singletonList(rule)).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Collections.singletonList(rule), itemsOf(result, "watchedRequests"));
+    }
+
+    @Test
+    public void refusesAProxyRangeThatHoldsNearlyEveryAddress() {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder().trustedProxies(
+                Arrays.asList("0.0.0.0/0", "10.0.0.0/7", "10.0.0.0/8", "::/0", "2001:db8::/15", "2001:db8::/16", "::1")).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("0.0.0.0/0", "10.0.0.0/7", "::/0", "2001:db8::/15"), itemsOf(result, "trustedProxies"));
+    }
+
+    @Test
+    public void refusesAListThatAnEventCannotHoldWhole() {
+        store();
+        // The event of a save gives the old and the new list: a list that the event cuts could hide an entry.
+        List<String> rules = new ArrayList<>();
+        StringBuilder path = new StringBuilder("/");
+        while (path.length() < 480) {
+            path.append('a');
+        }
+        for (int i = 0; i < 5; i++) {
+            rules.add("LONG_" + i + ":GET:" + path);
+        }
+
+        SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(rules).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Collections.singletonList("watchedRequests"), keysOf(result));
+        assertNull(itemOf(result, "watchedRequests"));
+        assertTrue(SettingsUpdate.MAX_ITEMS <= FieldCleaner.MAX_LIST_ITEMS);
+        assertTrue(SettingsUpdate.MAX_LIST_LENGTH <= FieldCleaner.MAX_LIST_LENGTH);
+        assertTrue(SettingsUpdate.MAX_ITEM_LENGTH <= FieldCleaner.MAX_VALUE_LENGTH);
+    }
+
+    @Test
+    public void refusesATotalSizeThatIsBelowTheSizeOfOneFile() throws IOException {
+        store("maxFileSizeMb", "50", "maxTotalSizeMb", "2048");
+
+        // With such limits, the module would delete each file as soon as it leaves it.
+        SaveResult lowTotal = service.save(SettingsUpdate.builder().maxTotalSizeMb(10).build());
+        SaveResult largeFile = service.save(SettingsUpdate.builder().maxFileSizeMb(5000).build());
+        SaveResult both = service.save(SettingsUpdate.builder().maxFileSizeMb(1).maxTotalSizeMb(0).build());
+
+        assertFalse(lowTotal.isSaved());
+        assertEquals(Collections.singletonList("maxTotalSizeMb"), keysOf(lowTotal));
+        assertFalse(largeFile.isSaved());
+        assertEquals(Collections.singletonList("maxTotalSizeMb"), keysOf(largeFile));
+        assertTrue(both.isSaved());
+        assertEquals(Arrays.asList("maxFileSizeMb", "maxTotalSizeMb"), both.getChangedKeys());
+    }
+
+    @Test
+    public void savesAnotherKeyWhenTheStoredSizesAreAlreadyBelowTheRule() throws IOException {
+        store("maxFileSizeMb", "50", "maxTotalSizeMb", "10");
+
+        SaveResult result = service.save(SettingsUpdate.builder().retentionDays(30).build());
+
+        assertTrue(result.isSaved());
+        assertEquals("30", written().get("retentionDays"));
+    }
+
+    @Test
     public void refusesAnEntryThatHoldsASeparatorOrACharacterThatIsNotPrintable() throws IOException {
         store();
 
@@ -296,7 +420,7 @@ public class SettingsServiceTest {
         store();
         doThrow(new IOException("disk")).when(configuration).update(any());
 
-        SaveResult result = service.save(SettingsUpdate.builder().queueSize(20).build());
+        SaveResult result = service.save(SettingsUpdate.builder().queueSize(200).build());
 
         assertFalse(result.isSaved());
         assertTrue(result.getErrors().isEmpty());
@@ -312,7 +436,7 @@ public class SettingsServiceTest {
     public void reportsAConfigurationThatCannotBeRead() throws IOException {
         when(configurationAdmin.getConfiguration(Settings.PID, "?")).thenThrow(new IOException("store"));
 
-        assertFalse(service.save(SettingsUpdate.builder().queueSize(20).build()).isSaved());
+        assertFalse(service.save(SettingsUpdate.builder().queueSize(200).build()).isSaved());
         try {
             service.read();
             fail("The read must not give default values for settings that it cannot read");
@@ -328,10 +452,10 @@ public class SettingsServiceTest {
             throw new IllegalStateException("log");
         };
 
-        SaveResult result = service.save(SettingsUpdate.builder().queueSize(20).build());
+        SaveResult result = service.save(SettingsUpdate.builder().queueSize(200).build());
 
         assertTrue(result.isSaved());
-        assertEquals("20", written().get("queueSize"));
+        assertEquals("200", written().get("queueSize"));
         assertEquals(1, log.losses);
     }
 
@@ -341,6 +465,16 @@ public class SettingsServiceTest {
             keys.add(error.getKey());
         }
         return keys;
+    }
+
+    private static List<String> itemsOf(SaveResult result, String key) {
+        List<String> items = new ArrayList<>();
+        for (SettingsError error : result.getErrors()) {
+            if (error.getKey().equals(key)) {
+                items.add(error.getItem());
+            }
+        }
+        return items;
     }
 
     private static String itemOf(SaveResult result, String key) {

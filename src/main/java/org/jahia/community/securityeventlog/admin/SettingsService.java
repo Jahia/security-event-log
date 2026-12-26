@@ -119,6 +119,9 @@ public class SettingsService {
         }
         Settings oldSettings = Settings.parse(before);
         Settings newSettings = Settings.parse(after);
+        if (changesTheSizes(update) && deletesEachFile(newSettings)) {
+            return SaveResult.refused(Collections.singletonList(new SettingsError(Settings.KEY_MAX_TOTAL_SIZE_MB, null)));
+        }
         List<String> changedKeys = changedKeys(update, oldSettings, newSettings);
         if (changedKeys.isEmpty()) {
             return SaveResult.saved(changedKeys);
@@ -136,6 +139,23 @@ public class SettingsService {
             return SaveResult.failed();
         }
         return SaveResult.saved(changedKeys);
+    }
+
+    private static boolean changesTheSizes(SettingsUpdate update) {
+        for (String key : update.keys()) {
+            if (Settings.KEY_MAX_FILE_SIZE_MB.equals(key) || Settings.KEY_MAX_TOTAL_SIZE_MB.equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A total size below the size of one file would make the module delete each file as soon as it
+     * leaves it. The value 0 sets no limit of size.
+     */
+    private static boolean deletesEachFile(Settings settings) {
+        return settings.getMaxTotalSizeMb() != 0 && settings.getMaxTotalSizeMb() < settings.getMaxFileSizeMb();
     }
 
     private void requirePermission() {
