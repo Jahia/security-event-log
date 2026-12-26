@@ -243,6 +243,8 @@ public class RequestCollectorsTest {
 
         verify(chain).doFilter(request, response);
         assertNull(RequestContext.current());
+        // A linkage error can have another cause while the module runs: the event is counted as lost.
+        verify(stopped).recordLoss();
     }
 
     @Test

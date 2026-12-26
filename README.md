@@ -710,8 +710,9 @@ that the module could not link to an HTTP request: examine it.
 - **Replacement of the module.** A request that stops or replaces the module is not recorded as a
   watched request. An example is a call to the provisioning API that installs a new version of the
   module. The old version cannot write the line, because its log is already closed. The file then
-  contains `AUDIT_LOG_STOPPED` and `AUDIT_LOG_STARTED` events, which name no user. The log of Jahia
-  contains a warning with the method and the path of the request.
+  contains `AUDIT_LOG_STOPPED` and `AUDIT_LOG_STARTED` events. In the test on a cluster, these
+  events named no user. The log of Jahia can contain a warning with the method and the path of the
+  request. The module does not write this warning in each case.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request

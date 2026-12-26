@@ -9,6 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 out=${2:-$here/out}
 mkdir -p "$out"
+# Docker reads a relative path as the name of a volume.
+out=$(cd "$out" && pwd)
 docker build -q -t security-event-log-orca:local "$here" >/dev/null
 # The user 0 of the container reads the mounted folders with a rootless Docker and with a usual one.
 docker run --rm -u 0 -e HOME=/root --network host --shm-size=1g \

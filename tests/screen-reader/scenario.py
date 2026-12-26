@@ -211,8 +211,10 @@ def use_the_screen(page):
 
     step('the days as before and a change of the queue size, then Enter', harmless_value, 10)
     step('the first queue size again, then Enter', lambda: (replace_value(queue), keys('Return')), 10)
-    print('stored at the end: retentionDays=%s queueSize=%s' % (page.value('retentionDays'), page.value('queueSize')))
-    return queue
+    end = (page.value('retentionDays'), page.value('queueSize'))
+    print('stored at the end: retentionDays=%s queueSize=%s' % end)
+    if end != (retention, queue):
+        raise RuntimeError('the scenario did not save the first settings again: restore them by hand')
 
 
 def check(spoken):

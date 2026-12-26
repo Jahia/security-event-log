@@ -113,10 +113,12 @@ public class RequestFilter extends AbstractServletFilter {
             eventLog.recordLoss();
             LOGGER.warn("Cannot record the request {} in the security event log: the event is counted as lost", path, e);
         } catch (LinkageError e) {
-            // The request stopped or replaced the module: this bundle can load no class that it did not
-            // use before, and its log has no file any more. The server log keeps the trace of the call.
-            LOGGER.warn("Cannot record the request {} {} in the security event log: the module was stopped or "
-                    + "replaced during the request", request.getMethod(), path, e);
+            // The usual cause is a request that stopped or replaced the module: this bundle can then load
+            // no class that it did not use before, and its log has no file any more. The count of lost
+            // events is for the other causes, and the server log keeps the trace of the call.
+            eventLog.recordLoss();
+            LOGGER.warn("Cannot record the request {} {} in the security event log: the event is counted as lost. "
+                    + "The request probably stopped or replaced the module", request.getMethod(), path, e);
         }
     }
 
