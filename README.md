@@ -322,6 +322,10 @@ While the key `enabled` is `false`, the module keeps the events of this table in
 It writes them when the log is on again, with the time and the user of the moment when they
 occurred. The file therefore says who turned the log on again.
 
+When more than 16 events wait, the module keeps the newest ones and counts the others in
+`AUDIT_EVENTS_LOST`. When the module stops while events wait, these events are lost. The module then
+writes an error with their number in the log of Jahia.
+
 ## The data that the module never writes
 
 The module does not write a password, a token, a session identifier, a cookie or the value of an
@@ -451,7 +455,7 @@ The module accepts these values:
 - `maxFileSizeMb`: 1 to 10240.
 - `retentionDays`: 0 to 36500.
 - `maxTotalSizeMb`: 0 to 1048576.
-- `queueSize`: 1 to 1000000.
+- `queueSize`: 100 to 1000000.
 - `filePermissions`: `rw-`, then `r` or `-` for the group and for the others, such as `rw-r-----`.
 
 A rule can end with `?name=value`. The rule then records only the requests in which the parameter
@@ -481,13 +485,26 @@ When you save, the server checks each value again:
 
 - A number must be in the range that [Configuration](#configuration) gives.
 - `clientIpHeader` has 64 characters at most, with letters, digits and hyphens only.
-- A list has 100 entries at most, and an entry has 512 characters at most. An entry cannot contain
-  a comma.
-- An entry of `trustedProxies` is an address or a CIDR range.
-- An entry of `watchedRequests` is a rule `EVENT_TYPE:METHOD:/path`.
+- `maxTotalSizeMb` is 0, or it is not lower than `maxFileSizeMb`.
+- A list has 64 entries at most and 2048 characters at most. An entry has 512 characters at most,
+  and it cannot contain a comma. These are the limits of a list in a line of the log, so the event
+  of a save always shows the whole list.
+- An entry of `trustedProxies` is an address or a CIDR range. The prefix of a range is 8 or more
+  for IPv4, and 16 or more for IPv6.
+- An entry of `watchedRequests` is a rule `EVENT_TYPE:METHOD:/path`. The method is `*` or 1 to 16
+  letters. The path holds letters, digits and the signs `.`, `_`, `~`, `/`, `%` and `-` only. The
+  event type does not start with `AUDIT_`. The parameter of a condition does not have the name of a
+  secret, such as `token`.
+
+The configuration file accepts more than the screen does. For example, Jahia replaces `${...}` in
+the file by a system property or an environment variable, and the screen refuses these characters.
+
+The screen sends only the values that you changed. A change that another administrator saved
+while your screen was open therefore stays, unless you changed the same value.
 
 If one value is not valid, the server saves no part of the change, and the screen shows the error
-below the field. The screen asks you to confirm a save that turns the log off.
+below the field. For a list, the error names each entry that is not valid. The screen asks you to
+confirm a save that turns the log off, and a save that lets the module delete log files.
 
 The module writes the saved values to the file `org.jahia.community.securityeventlog.cfg`, and it
 keeps the other lines of the file. Each save gives an `AUDIT_LOG_SETTINGS_SAVED` event, which
@@ -538,8 +555,9 @@ as `logrotate`.
 
 Each failed login adds a line, and a client needs no account to fail a login. For that reason, the
 rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than
-the limit, the module deletes the oldest ones and writes a warning in the log of Jahia. Collect
-the file continuously, so that the SIEM has each event before the module deletes its file.
+the limit, the module deletes the oldest ones and writes a warning in the log of Jahia. It always
+keeps the newest rotated file, also when this file alone is larger than the limit. Collect the
+file continuously, so that the SIEM has each event before the module deletes its file.
 
 The module does not send events over the network. Use the file collector of your SIEM to read the
 active file, for example Filebeat, the Datadog Agent or the `imfile` module of rsyslog. Configure
