@@ -18,16 +18,19 @@ Each spec does an action, then reads the log file of the module and looks for th
 | `03-privilegedToolEvents.cy.ts` | `PROVISIONING_API_CALL` and `GROOVY_CONSOLE_EXECUTION`, with the outcomes `success` and `denied`. |
 | `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
 | `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
+| `06-settingsApi.cy.ts` | The GraphQL API of the settings: a read, a save, the values that the server refuses, and `AUDIT_LOG_SETTINGS_SAVED` with the user, the old values and the new values. The spec also reads the configuration file after a save. |
+| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save, the errors, the question before a save that stops the record or can delete files, the keyboard and a window of 320 pixels. |
 
 The specs also check that the log contains no password, no session identifier, no script text and
 no configuration value. Each of these values is random, so a spec can search the whole log for it.
 
-Three specs act as a user who is not `root`. The user `root` passes every access check of Jahia.
+Five specs act as a user who is not `root`. The two specs of the settings use a user who has the
+role `security-event-log-administrator`, and a user who does not have it. The user `root` passes every access check of Jahia.
 A test as `root` therefore proves nothing about a refused request, or about the actor of an event.
 
 ## How a spec reads the log
 
-The module has no HTTP API, and its file is in the container of Jahia. The file is readable by the
+The module has no HTTP API that gives its log, and its file is in the container of Jahia. The file is readable by the
 user of Jahia only. The specs read it with the Groovy script
 `cypress/fixtures/groovy/readSecurityEvents.groovy`, which the provisioning API of Jahia runs. The
 helpers are in `cypress/utils/securityEvents.ts`.
@@ -74,7 +77,7 @@ Do not push the Cypress image to a registry, and do not share it.
 | `JAHIA_PORT` | `8080` | The port of your machine for Jahia. Docker opens it on `127.0.0.1` only. |
 | `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. Docker opens it on `127.0.0.1` only. |
 | `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only: the scripts of `@jahia/cypress` print it in the output of a run. |
-| `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
+| `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads `app-shell` from the public repository of Jahia, so the tests need no account. |
 
 The Cypress container uses the network of the Jahia container, so Jahia is at `localhost:8080`
 for it. The scripts of `@jahia/cypress` read `.env.example` inside the Cypress container too, and
@@ -87,6 +90,12 @@ account of `root` has a test password, so do not publish these ports on another 
 If another program uses port 8080, set `JAHIA_PORT` to another port in `.env`. Do not change
 `JAHIA_URL` in `.env`, because the Cypress container reads this file too. For a Cypress on your
 machine, set `JAHIA_URL` with the new port in your shell, after `source set-env.sh`.
+
+## The provisioning
+
+The manifest `assets/provisioning.yml` installs `app-shell` 4.1.0 before the module, because the
+Jahia image has `app-shell` 3.4.1 and the module does not start with it. The Jahia container
+therefore needs access to `devtools.jahia.com`.
 
 ## Run everything in Docker
 
@@ -133,5 +142,7 @@ To run the specs against a Jahia server that is already running, set `JAHIA_URL`
 - The specs use the default configuration of the module. No spec covers file rotation, the size
   limit, `clientIpHeader` or `trustedProxies`. The unit tests cover them.
 - The specs leave nothing on the server but log lines. They delete the users, the group and the
-  configuration that they create.
+  configuration that they create. The two specs of the settings save the first settings again
+  before each test and at their end.
+- No spec covers the screen with a screen reader, or in another language of the Jahia interface.
 - The spec `04-platformEvents.cy.ts` stops and starts the module `tags`.
