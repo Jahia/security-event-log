@@ -135,6 +135,21 @@ public class RollingFileSinkTest {
     }
 
     @Test
+    public void keepsTheFileThatItJustLeftWhenTheTotalSizeLimitIsBelowTheSizeOfThatFile() throws IOException {
+        // The rotated files may take 5 bytes together, and each one has 10 bytes.
+        RollingFileSink sink = sink(new FilePolicy(10, 0, 5, FilePolicy.OWNER_ONLY));
+
+        for (String line : List.of("line-0001", "line-0002", "line-0003")) {
+            sink.write(line);
+        }
+        sink.close();
+
+        // The newest rotated file stays: it holds the last events before the change of the limits.
+        assertEquals(List.of("security-events-2026-12-23.2.log", "security-events.log"), fileNames());
+        assertEquals(List.of("line-0002"), Files.readAllLines(auditFolder().resolve("security-events-2026-12-23.2.log")));
+    }
+
+    @Test
     public void neverDeletesAFileThatItDidNotRotate() throws IOException {
         Files.createDirectories(auditFolder());
         Path export = Files.writeString(auditFolder().resolve("security-events-2020-01-01-export.log"), "kept\n");

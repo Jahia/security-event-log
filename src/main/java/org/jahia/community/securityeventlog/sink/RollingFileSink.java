@@ -233,6 +233,11 @@ public final class RollingFileSink implements LineSink {
         }
     }
 
+    /**
+     * The newest rotated file always stays, also when it alone is over the limit. It holds the last
+     * events before the active file, such as the change of the limits that makes the module delete
+     * the older files.
+     */
     private void deleteOverTotalSize(List<Path> oldestFirst) {
         Map<Path, Long> sizes = new LinkedHashMap<>();
         long total = 0;
@@ -241,9 +246,10 @@ public final class RollingFileSink implements LineSink {
             sizes.put(file, fileSize);
             total += fileSize;
         }
+        Path newest = oldestFirst.isEmpty() ? null : oldestFirst.get(oldestFirst.size() - 1);
         int deleted = 0;
         for (Map.Entry<Path, Long> archive : sizes.entrySet()) {
-            if (total <= policy.getMaxTotalBytes()) {
+            if (total <= policy.getMaxTotalBytes() || archive.getKey().equals(newest)) {
                 break;
             }
             if (delete(archive.getKey())) {
