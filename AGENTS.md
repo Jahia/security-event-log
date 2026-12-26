@@ -17,10 +17,34 @@ The Java sources are in `src/main/java/org/jahia/community/securityeventlog/`.
 | `context` | What a request tells: the client address, the hash of the session identifier and the users of an elevated request. |
 | `json` | `EventJson` builds a line, `JsonEncoder` escapes it, and `FieldCleaner` cuts values and refuses the names of secrets. |
 | `sink` | `SecurityEventLogImpl` is the log, `AsyncLineWriter` writes on its own thread, and `RollingFileSink` rotates and deletes the files. |
+| `admin` | `SettingsService` reads and saves the settings for a user who has the permission of `AdminPermission`. `SettingsUpdate` holds and checks the values of a save. |
+| `graphql` | The GraphQL API of the settings. `SecurityEventLogQuery` and `SecurityEventLogMutation` are the two containers, and `SettingsAccess` calls `SettingsService`. |
+
+The sources of the administration screen are in `src/javascript/`. The screen is a UI extension
+that `app-shell` 4.1.0 loads.
+
+| File | Role |
+| -- | -- |
+| `init.js` | The entry point that Vite exposes. It adds a callback that loads the texts, then calls `register.jsx`. |
+| `SecurityEventLog/register.jsx` | Adds the screen to the server administration, with the key `securityEventLog`. |
+| `SecurityEventLog/SettingsScreen.jsx` | Loads the settings and shows the form, or an error. |
+| `SecurityEventLog/SettingsForm.jsx`, `fields.jsx` | The form, its fields, its messages and the question before a save that turns the log off. |
+| `SecurityEventLog/form.js` | The logic without React: the values of the form, the checks and the variables of the save. |
+| `SecurityEventLog/settings.gql.js` | The GraphQL query and the mutation. |
+| `SecurityEventLog/SettingsScreen.module.css` | The styles. Each colour pair gives its contrast ratio. |
+| `test/` | The setup of Vitest and the fixtures of the tests. A test file is beside its source, as `*.test.js` or `*.test.jsx`. |
 
 Other files:
 
-- `src/main/resources/META-INF/configurations/` holds the default `.cfg` file.
+- `src/main/resources/META-INF/configurations/` holds the default `.cfg` file, and the file
+  `org.jahia.bundles.api.authorization-security-event-log.yml`, which opens the GraphQL API to a
+  user who has the permission.
+- `src/main/import/` holds the permission and the role, which Jahia imports once for each version
+  of the module.
+- `src/main/resources/javascript/locales/en.json` holds the texts of the screen. Vite writes the
+  screen in `src/main/resources/javascript/apps/`, which Git ignores.
+- `package.json`, `vite.config.ts`, `vitest.config.js` and `.eslintrc.cjs` configure the build, the
+  tests and the style of the screen.
 - `src/test/java/` holds the unit tests (JUnit 4 and Mockito).
 - `tests/` holds the Cypress suite, which runs in Docker. See `tests/README.md`.
 - `tests/lab/` holds a second scenario for a lab of the Cortex harness.
@@ -34,11 +58,24 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
+The build installs Node.js 22 in the folder `node/` and runs Yarn 4 through Corepack. It builds
+the screen with Vite and runs the tests of the screen with Vitest.
+
 Run the unit tests, which write the JaCoCo coverage report in `target/site/jacoco/`. Keep the line
 coverage above 80 %.
 
 ```bash
 JAVA_HOME=/path/to/jdk-11 mvn test
+```
+
+Work on the screen without Maven. These commands need Node.js 22 and Corepack. The tests write
+their coverage report in `coverage/`, and they fail below 80 %.
+
+```bash
+corepack yarn install
+corepack yarn test:coverage
+corepack yarn lint
+corepack yarn build
 ```
 
 Run the SonarQube scan with a JDK 17 or later, which the scanner needs. The project key is
@@ -97,6 +134,21 @@ format that the test image cannot read.
 - The unit tests do not call `Thread.sleep`. Wait with a latch and a time limit, or give a clock to
   the class under test.
 - Write the test first, and see it fail.
+- The GraphQL API is the only way from the web to the settings. `SettingsService` checks the
+  permission itself, also when the GraphQL field already checked it. The API never changes
+  `directory`, `fileName` or `filePermissions`.
+- A save of the settings is recorded before the write, with the user, the old values and the new
+  values.
+- The screen meets WCAG 2.2 level AAA. Each field has a label and a hint. An error is a text below
+  its field, and the focus moves to the first field that is not valid. A message stays until the
+  next action of the user. A text has a contrast of 7:1 or more, and a target has 44 px or more.
+- The screen uses the libraries that `app-shell` gives: they are the `peerDependencies` of
+  `package.json`. Put JSX in a `.jsx` file only, and name a stylesheet `*.module.css`.
+- Each text of the screen is a key of `en.json`. The tests fail on a key that the file does not
+  hold.
+- Another module can show the entry of the screen in its own menu. It depends on the route key
+  `securityEventLog`, on the callback `security-event-log` with the target `jahiaApp-init:50`, and
+  on the permission `securityEventLogAdmin`. Do not change them without a major version.
 - A behaviour that a user sees gets a Cypress spec. A spec that tests a refusal or an actor uses a
   user who is not `root`.
 
@@ -120,6 +172,20 @@ An event of another module needs no change here: it uses the topic that `README.
 3. Add a row to the configuration table of `README.md`, and the limits when the value has some.
 4. Add tests in `SettingsTest`.
 
+When an administrator can change the setting on the screen, also do these steps:
+
+5. Add the key to `SettingsUpdate`, with its check, and to `SettingsService.valueOf`. Add tests in
+   `SettingsServiceTest`.
+6. Add the field to `GqlSettings` and the argument to `SecurityEventLogMutation.saveSettings`. Add
+   the field to the `.yml` file of the API when it is a new type. Add tests in
+   `SettingsGraphQLTest`.
+7. Add the key to `form.js` and to `settings.gql.js`, the field to `SettingsForm.jsx`, and the
+   texts `field.<key>.label`, `field.<key>.hint` and `error.<key>` to `en.json`. Add tests.
+8. Add the key to the section "The administration screen" of `README.md`, and to the specs
+   `06-settingsApi.cy.ts` and `07-settingsScreen.cy.ts`.
+
+A setting that chooses a file, a folder or a program on the server stays out of the screen.
+
 ## Git
 
 - `main` is protected. Work on a branch and open a pull request.
@@ -132,3 +198,4 @@ An event of another module needs no change here: it uses the topic that `README.
 - A `.env` file.
 - A license, a password, a token or a key.
 - The folders `target/`, `tests/results/` and `tests/artifacts/`.
+- The folders `node/`, `node_modules/`, `coverage/` and `src/main/resources/javascript/apps/`.
