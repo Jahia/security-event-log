@@ -1,6 +1,15 @@
 import {addNode, createUser, deleteNode, deleteUser, grantRoles} from '@jahia/cypress';
 import {currentLine, eventsLike, findEvent, parseEvents, randomSecret, readLog} from '../utils/securityEvents';
-import {editableValues, PID, readSettings, restoreSettings, ROLE, saveSettings, SCREEN_URL, SettingsChange} from '../utils/settings';
+import {
+    editableValues,
+    PID,
+    readSettings,
+    restoreSettings,
+    ROLE,
+    saveSettings,
+    SCREEN_URL,
+    SettingsChange
+} from '../utils/settings';
 
 describe('The administration screen of the settings', () => {
     // The user root passes every access check of Jahia, so two other users prove the permission.

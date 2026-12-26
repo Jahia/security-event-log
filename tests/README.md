@@ -117,6 +117,17 @@ with the old specs and the old module. A green result then says nothing about yo
 output of the run, check the line `Specs: 7 found` and the name of the JAR in the line
 `Submitting module from`.
 
+A build with no network can also leave a bad layer in the cache of Docker. The step that installs
+`curl` fails, and Docker keeps the layer because the step still exits with 0. Each later build
+then succeeds with that layer, and the run prints `curl: command not found` and installs nothing.
+Build the image again with no cache:
+
+```bash
+source set-env.sh
+docker build --no-cache --build-arg YARN_VERSION=1.22.19 \
+  -f node_modules/@jahia/cypress/env.Dockerfile -t "$TESTS_IMAGE" .
+```
+
 The reports stay in the Cypress container until you copy them. To stop and remove the containers, run
 `source set-env.sh && docker-compose down`.
 
