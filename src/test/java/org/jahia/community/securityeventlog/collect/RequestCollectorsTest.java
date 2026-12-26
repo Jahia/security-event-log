@@ -227,6 +227,25 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void neverFailsARequestThatReplacesTheModule() throws IOException, ServletException {
+        // A call to the provisioning API can replace the module. The filter of the old bundle then
+        // cannot load a class that it did not use before, and the JVM reports a linkage error.
+        org.jahia.community.securityeventlog.SecurityEventLog stopped = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(stopped.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doThrow(new NoClassDefFoundError("org/jahia/community/securityeventlog/context/SessionRef"))
+                .when(stopped).recordEvent(any());
+        filter.setEventLog(stopped);
+        FilterChain chain = mock(FilterChain.class);
+        HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
+        HttpServletResponse response = response(200);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        assertNull(RequestContext.current());
+    }
+
+    @Test
     public void passesARequestWithTheConnectionAddressWhenTheHeaderOfTheProxyCannotBeRead() throws IOException, ServletException {
         log.configure(java.util.Map.of("clientIpHeader", "X-Forwarded-For", "trustedProxies", "198.51.100.5"));
         HttpServletRequest request = request("GET", "/cms", "/render");
