@@ -1,11 +1,15 @@
-import {createUser, deleteUser, grantRoles} from '@jahia/cypress';
+import {addNode, createUser, deleteNode, deleteUser, grantRoles} from '@jahia/cypress';
 import {currentLine, eventsLike, findEvent, parseEvents, randomSecret, readLog} from '../utils/securityEvents';
 import {editableValues, PID, readSettings, restoreSettings, ROLE, saveSettings, SCREEN_URL, SettingsChange} from '../utils/settings';
 
 describe('The administration screen of the settings', () => {
     // The user root passes every access check of Jahia, so two other users prove the permission.
     const admin = {username: 'siem-cy-screen-admin', password: randomSecret()};
+    // This user can open the administration of Jahia, and does not have the permission of the module.
+    const viewer = {username: 'siem-cy-screen-viewer', password: randomSecret()};
     const editor = {username: 'siem-cy-screen-none', password: randomSecret()};
+    const viewRole = 'siem-cy-administration-only';
+    const menuEntry = '[role="treeitem"]';
     const settleMs = 2000;
     const loadTimeout = {timeout: 30000};
     let original: SettingsChange;
@@ -27,7 +31,20 @@ describe('The administration screen of the settings', () => {
         });
         createUser(admin.username, admin.password);
         createUser(editor.username, editor.password);
+        createUser(viewer.username, viewer.password);
         grantRoles('/', [ROLE], admin.username, 'USER');
+        addNode({
+            parentPathOrId: '/roles',
+            name: viewRole,
+            primaryNodeType: 'jnt:role',
+            properties: [
+                {name: 'j:permissionNames', values: ['administrationAccess']},
+                {name: 'j:roleGroup', value: 'server-role'},
+                {name: 'j:nodeTypes', values: ['rep:root']},
+                {name: 'j:privilegedAccess', value: 'true', type: 'BOOLEAN'}
+            ]
+        });
+        grantRoles('/', [viewRole], viewer.username, 'USER');
     });
 
     after(() => {
@@ -35,6 +52,8 @@ describe('The administration screen of the settings', () => {
         restoreSettings(original);
         deleteUser(admin.username);
         deleteUser(editor.username);
+        deleteUser(viewer.username);
+        deleteNode(`/roles/${viewRole}`);
     });
 
     beforeEach(() => {
@@ -50,6 +69,7 @@ describe('The administration screen of the settings', () => {
 
         cy.contains('h2', 'Security event log', loadTimeout).should('be.visible');
         cy.title().should('contain', 'Security event log');
+        cy.contains(menuEntry, 'Security event log').should('be.visible');
         field('enabled').should('be.checked');
         field('retentionDays').should('have.value', String(original.retentionDays));
         field('queueSize').should('have.value', String(original.queueSize));
@@ -224,29 +244,53 @@ describe('The administration screen of the settings', () => {
         });
     });
 
-    it('shows the whole form in a window of 320 pixels, with no scroll to the side', () => {
-        cy.viewport(320, 640);
+    it('shows the whole form in a column of 320 pixels, with no scroll to the side', () => {
+        const column = () => cy.get('#sel-title').parent();
         openScreenAs(admin);
-
         field('watchedRequests').should('exist');
+
+        // The menus of Jahia keep their width. The window leaves a column of 320 pixels to the screen.
+        column().then(container => {
+            cy.viewport(Math.ceil(container[0].getBoundingClientRect().left) + 320, 640);
+        });
+
+        column().should(container => {
+            expect(container[0].clientWidth, 'width that Jahia leaves to the screen').to.be.within(200, 320);
+            expect(container[0].scrollWidth, 'width of the content').to.be.at.most(container[0].clientWidth);
+        });
         part('save').scrollIntoView();
         part('save').should('be.visible');
-        cy.get('#sel-title')
-            .parent()
-            .then(container => {
-                expect(container[0].scrollWidth, 'width of the content').to.be.at.most(container[0].clientWidth);
-            });
     });
 
-    it('shows no screen and no settings to a user who does not have the role', () => {
-        openScreenAs(editor);
+    it('shows no screen and no menu entry to a user who can open the administration without the role', () => {
+        cy.login(viewer.username, viewer.password);
+        cy.visit('/jahia/administration');
 
-        // The page of Jahia must be there before the test says that the screen is not.
-        cy.get('body', loadTimeout).should('not.be.empty');
+        // The administration of Jahia is there, so the absence of the entry is not an empty page.
+        cy.contains('Administration', loadTimeout).should('be.visible');
+        cy.get(menuEntry, loadTimeout).should('exist');
+        cy.contains(menuEntry, 'Security event log').should('not.exist');
+
+        cy.visit(SCREEN_URL, {failOnStatusCode: false});
+        cy.contains('Administration', loadTimeout).should('be.visible');
         // eslint-disable-next-line cypress/no-unnecessary-waiting
         cy.wait(settleMs);
         cy.get('#sel-enabled').should('not.exist');
         cy.get('[data-sel-role="log-file"]').should('not.exist');
         cy.get('body').should('not.contain.text', 'security-events.log');
+
+        cy.apolloClient(viewer);
+        readSettings().then(answer => {
+            expect(answer.value, 'settings').to.equal(null);
+        });
+    });
+
+    it('refuses the administration to a user who has no role', () => {
+        cy.login(editor.username, editor.password);
+
+        cy.request({url: SCREEN_URL, failOnStatusCode: false}).then(response => {
+            expect(response.status).to.equal(403);
+            expect(response.body).to.not.contain('security-events.log');
+        });
     });
 });

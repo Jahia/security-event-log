@@ -9,7 +9,7 @@ import javax.jcr.RepositoryException;
 /** The permission that lets a user read and change the settings of the module. */
 public final class AdminPermission {
 
-    /** The name of the permission, which the module installs at the root of the permissions. */
+    /** The name of the permission. Jahia imports it below the node of the module, and a role names it. */
     public static final String NAME = "securityEventLogAdmin";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AdminPermission.class);

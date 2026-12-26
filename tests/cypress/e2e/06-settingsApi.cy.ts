@@ -3,6 +3,7 @@ import {currentLine, eventsLike, findEvent, parseEvents, randomSecret, readLog} 
 import {
     editableValues,
     nodeTypeAt,
+    permissionPaths,
     PERMISSION,
     PID,
     readConfigurationFile,
@@ -49,7 +50,10 @@ describe('The GraphQL API of the settings', () => {
     });
 
     it('installs the permission and the role of the module', () => {
-        nodeTypeAt(`/permissions/${PERMISSION}`).should('equal', 'jnt:permission');
+        permissionPaths().then(paths => {
+            expect(paths).to.have.length(1);
+            expect(paths[0]).to.match(new RegExp(`^/modules/security-event-log/[^/]+/permissions/${PERMISSION}$`));
+        });
         nodeTypeAt(`/roles/${ROLE}`).should('equal', 'jnt:role');
     });
 

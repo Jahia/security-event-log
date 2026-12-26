@@ -154,10 +154,20 @@ export const readSettings = (): Cypress.Chainable<Answer<StoredSettings>> =>
 
 /** Saves a change of the settings as the user of the Apollo client. */
 export const saveSettings = (change: SettingsChange): Cypress.Chainable<Answer<SaveAnswer>> =>
-    cy.apollo({mutation: SAVE_SETTINGS, variables: change, errorPolicy: 'all'}).then(result => ({
-        value: (result?.data?.securityEventLog?.saveSettings as SaveAnswer) || null,
-        errors: messagesOf(result)
-    }));
+    cy.apollo({mutation: SAVE_SETTINGS, variables: change, errorPolicy: 'all'}).then(result => {
+        const answer = result?.data?.securityEventLog?.saveSettings as SaveAnswer | undefined;
+        return {
+            // Apollo adds the name of the GraphQL type to each object: a spec compares the two fields only.
+            value: answer ?
+                {
+                    saved: answer.saved,
+                    changedKeys: [...answer.changedKeys],
+                    errors: answer.errors.map(error => ({key: error.key, item: error.item}))
+                } :
+                null,
+            errors: messagesOf(result)
+        };
+    });
 
 /** Gives the settings their first values back, and fails when the server does not store them. */
 export const restoreSettings = (original: SettingsChange): void => {
@@ -185,6 +195,28 @@ export const nodeTypeAt = (path: string): Cypress.Chainable<string | null> =>
     cy
         .apollo({query: NODE_EXISTS, variables: {path}, errorPolicy: 'all'})
         .then(result => (result?.data?.jcr?.nodeByPath?.primaryNodeType?.name as string) || null);
+
+const NODES_BY_QUERY = gql`
+    query ($query: String!) {
+        jcr {
+            nodesByQuery(query: $query, queryLanguage: SQL2) {
+                nodes {
+                    path
+                }
+            }
+        }
+    }
+`;
+
+/** The paths of the nodes that hold the permission of the module. Jahia stores it below the node of the module. */
+export const permissionPaths = (): Cypress.Chainable<string[]> =>
+    cy
+        .apollo({
+            query: NODES_BY_QUERY,
+            variables: {query: `SELECT * FROM [jnt:permission] WHERE localname() = '${PERMISSION}'`},
+            errorPolicy: 'all'
+        })
+        .then(result => ((result?.data?.jcr?.nodesByQuery?.nodes as {path: string}[]) || []).map(node => node.path));
 
 /** The lines of the configuration file of the module in the folder karaf/etc of Jahia. */
 export const readConfigurationFile = (): Cypress.Chainable<string[]> =>

@@ -8,15 +8,16 @@ describe('Login events', () => {
     const SHA_256 = /^[0-9a-f]{64}$/;
     let start: number;
 
-    const postLogin = (username: string, password: string) => cy.request({
-        method: 'POST',
-        url: '/cms/login',
-        form: true,
-        body: {username, password},
-        followRedirect: false,
-        failOnStatusCode: false,
-        log: false
-    });
+    const postLogin = (username: string, password: string) =>
+        cy.request({
+            method: 'POST',
+            url: '/cms/login',
+            form: true,
+            body: {username, password},
+            followRedirect: false,
+            failOnStatusCode: false,
+            log: false
+        });
 
     before(() => {
         createUser(user.username, user.password);
