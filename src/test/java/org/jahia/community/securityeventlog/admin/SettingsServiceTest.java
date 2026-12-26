@@ -1,0 +1,378 @@
+package org.jahia.community.securityeventlog.admin;
+
+import org.jahia.community.securityeventlog.Outcome;
+import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.community.securityeventlog.SecurityEventLog;
+import org.jahia.community.securityeventlog.config.Settings;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.osgi.service.cm.Configuration;
+import org.osgi.service.cm.ConfigurationAdmin;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Dictionary;
+import java.util.Hashtable;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class SettingsServiceTest {
+
+    private static final String FILE_KEY = "felix.fileinstall.filename";
+
+    private final ConfigurationAdmin configurationAdmin = mock(ConfigurationAdmin.class);
+    private final Configuration configuration = mock(Configuration.class);
+    private final RecordingLog log = new RecordingLog();
+    private boolean allowed = true;
+    private SettingsService service;
+
+    @Before
+    public void setUp() throws IOException {
+        when(configurationAdmin.getConfiguration(Settings.PID, "?")).thenReturn(configuration);
+        service = new SettingsService(configurationAdmin, log, () -> allowed, "/var/log/jahia");
+    }
+
+    private void store(String... keysAndValues) {
+        Dictionary<String, Object> stored = new Hashtable<>();
+        stored.put("service.pid", Settings.PID);
+        stored.put(FILE_KEY, "file:/etc/org.jahia.community.securityeventlog.cfg");
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            stored.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        when(configuration.getProperties()).thenReturn(stored);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Dictionary<String, Object> written() throws IOException {
+        ArgumentCaptor<Dictionary<String, Object>> captor = ArgumentCaptor.forClass(Dictionary.class);
+        verify(configuration).update(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    public void readsTheStoredSettingsAndTheLogFile() {
+        store("maxFileSizeMb", "5", "fileName", "sec.log");
+
+        StoredSettings stored = service.read();
+
+        assertEquals(5, stored.getSettings().getMaxFileSizeMb());
+        assertEquals("/var/log/jahia/sec.log", stored.getLogFile());
+    }
+
+    @Test
+    public void readsTheDefaultsWhenNoConfigurationIsStored() {
+        when(configuration.getProperties()).thenReturn(null);
+
+        StoredSettings stored = service.read();
+
+        assertTrue(stored.getSettings().isEnabled());
+        assertEquals("/var/log/jahia/security-events.log", stored.getLogFile());
+    }
+
+    @Test
+    public void givesTheFolderOfTheConfigurationInTheLogFile() {
+        store("directory", "/data/audit/../audit");
+
+        assertEquals("/data/audit/security-events.log", service.read().getLogFile());
+    }
+
+    @Test
+    public void givesNoLogFileWhenNoFolderIsKnown() throws IOException {
+        service = new SettingsService(configurationAdmin, log, () -> allowed, "");
+        store();
+
+        assertNull(service.read().getLogFile());
+    }
+
+    @Test
+    public void refusesToReadWithoutThePermission() {
+        allowed = false;
+
+        try {
+            service.read();
+            fail("A user without the permission must not read the settings");
+        } catch (SecurityException expected) {
+            // the service refuses
+        }
+    }
+
+    @Test
+    public void refusesToSaveWithoutThePermission() throws IOException {
+        allowed = false;
+        store();
+
+        try {
+            service.save(SettingsUpdate.builder().enabled(false).build());
+            fail("A user without the permission must not save the settings");
+        } catch (SecurityException expected) {
+            // the service refuses
+        }
+        verify(configuration, never()).update(any());
+        assertTrue(log.events.isEmpty());
+    }
+
+    @Test
+    public void writesOnlyTheKeysOfTheUpdateAndKeepsTheOthers() throws IOException {
+        store("directory", "/data/audit", "fileName", "sec.log", "filePermissions", "rw-r-----", "maxFileSizeMb", "5",
+                "retentionDays", "30");
+
+        SaveResult result = service.save(SettingsUpdate.builder().maxFileSizeMb(20).build());
+
+        assertTrue(result.isSaved());
+        assertEquals(Collections.singletonList("maxFileSizeMb"), result.getChangedKeys());
+        Dictionary<String, Object> written = written();
+        assertEquals("20", written.get("maxFileSizeMb"));
+        assertEquals("30", written.get("retentionDays"));
+        assertEquals("/data/audit", written.get("directory"));
+        assertEquals("sec.log", written.get("fileName"));
+        assertEquals("rw-r-----", written.get("filePermissions"));
+        assertEquals("file:/etc/org.jahia.community.securityeventlog.cfg", written.get(FILE_KEY));
+    }
+
+    @Test
+    public void writesEachKeyOfACompleteUpdate() throws IOException {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder()
+                .enabled(false).maxFileSizeMb(10).retentionDays(90).maxTotalSizeMb(4096).queueSize(500)
+                .clientIpHeader(" X-Forwarded-For ").trustedProxies(Arrays.asList(" 10.0.0.0/8 ", "", "::1"))
+                .watchedRequests(Collections.singletonList("TOOLS_ACCESS:*:/modules/tools"))
+                .logFailedLoginName(false).build());
+
+        assertTrue(result.isSaved());
+        assertEquals(Arrays.asList("enabled", "maxFileSizeMb", "retentionDays", "maxTotalSizeMb", "queueSize",
+                "clientIpHeader", "trustedProxies", "watchedRequests", "logFailedLoginName"), result.getChangedKeys());
+        Dictionary<String, Object> written = written();
+        assertEquals("false", written.get("enabled"));
+        assertEquals("10", written.get("maxFileSizeMb"));
+        assertEquals("90", written.get("retentionDays"));
+        assertEquals("4096", written.get("maxTotalSizeMb"));
+        assertEquals("500", written.get("queueSize"));
+        assertEquals("X-Forwarded-For", written.get("clientIpHeader"));
+        assertEquals("10.0.0.0/8, ::1", written.get("trustedProxies"));
+        assertEquals("TOOLS_ACCESS:*:/modules/tools", written.get("watchedRequests"));
+        assertEquals("false", written.get("logFailedLoginName"));
+    }
+
+    @Test
+    public void neverWritesTheFolderTheNameOrThePermissionsOfTheFile() throws IOException {
+        store();
+
+        service.save(SettingsUpdate.builder().enabled(false).build());
+
+        Dictionary<String, Object> written = written();
+        assertNull(written.get("directory"));
+        assertNull(written.get("fileName"));
+        assertNull(written.get("filePermissions"));
+    }
+
+    @Test
+    public void writesAnEmptyValueToRecordNoRequest() throws IOException {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(Collections.emptyList()).build());
+
+        assertEquals(Collections.singletonList("watchedRequests"), result.getChangedKeys());
+        assertEquals("", written().get("watchedRequests"));
+    }
+
+    @Test
+    public void writesNothingWhenNoValueChanges() throws IOException {
+        store("maxFileSizeMb", "5", "trustedProxies", "10.0.0.0/8,::1");
+
+        SaveResult result = service.save(SettingsUpdate.builder().maxFileSizeMb(5).enabled(true)
+                .trustedProxies(Arrays.asList("10.0.0.0/8", "::1")).build());
+
+        assertTrue(result.isSaved());
+        assertTrue(result.getChangedKeys().isEmpty());
+        verify(configuration, never()).update(any());
+        assertTrue(log.events.isEmpty());
+    }
+
+    @Test
+    public void writesAgainAValueWhoseStoredTextIsNotValid() throws IOException {
+        store("maxFileSizeMb", "huge");
+
+        SaveResult result = service.save(SettingsUpdate.builder().maxFileSizeMb(50).build());
+
+        assertEquals(Collections.singletonList("maxFileSizeMb"), result.getChangedKeys());
+        assertEquals("50", written().get("maxFileSizeMb"));
+    }
+
+    @Test
+    public void refusesValuesThatAreNotValidAndWritesNothing() throws IOException {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder()
+                .maxFileSizeMb(0).retentionDays(-1).maxTotalSizeMb(1_048_577).queueSize(0)
+                .clientIpHeader("X Forwarded").trustedProxies(Arrays.asList("10.0.0.0/8", "proxy.local"))
+                .watchedRequests(Arrays.asList("GOOD_ONE:POST:/y", "lower:POST:/x")).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("maxFileSizeMb", "retentionDays", "maxTotalSizeMb", "queueSize", "clientIpHeader",
+                "trustedProxies", "watchedRequests"), keysOf(result));
+        assertEquals("proxy.local", itemOf(result, "trustedProxies"));
+        assertEquals("lower:POST:/x", itemOf(result, "watchedRequests"));
+        assertNull(itemOf(result, "maxFileSizeMb"));
+        verify(configuration, never()).update(any());
+        assertTrue(log.events.isEmpty());
+    }
+
+    @Test
+    public void refusesAnEntryThatHoldsASeparatorOrACharacterThatIsNotPrintable() throws IOException {
+        store();
+
+        SaveResult result = service.save(SettingsUpdate.builder()
+                .trustedProxies(Collections.singletonList("10.0.0.1,10.0.0.2"))
+                .watchedRequests(Collections.singletonList("GOOD_ONE:POST:/a\nb")).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("trustedProxies", "watchedRequests"), keysOf(result));
+        verify(configuration, never()).update(any());
+    }
+
+    @Test
+    public void refusesAListThatIsTooLongOrAnEntryThatIsTooLong() throws IOException {
+        store();
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i <= SettingsUpdate.MAX_ITEMS; i++) {
+            many.add("10.0.0." + (i % 250));
+        }
+        StringBuilder path = new StringBuilder("LONG_ONE:GET:/");
+        while (path.length() <= SettingsUpdate.MAX_ITEM_LENGTH) {
+            path.append('a');
+        }
+
+        SaveResult result = service.save(SettingsUpdate.builder().trustedProxies(many)
+                .watchedRequests(Collections.singletonList(path.toString())).build());
+
+        assertFalse(result.isSaved());
+        assertEquals(Arrays.asList("trustedProxies", "watchedRequests"), keysOf(result));
+        assertNull(itemOf(result, "trustedProxies"));
+    }
+
+    @Test
+    public void recordsTheChangeBeforeItWritesIt() throws IOException {
+        store("retentionDays", "365", "trustedProxies", "10.0.0.0/8");
+        List<String> order = new ArrayList<>();
+        log.onEvent = () -> order.add("event");
+        org.mockito.Mockito.doAnswer(invocation -> order.add("update")).when(configuration).update(any());
+
+        service.save(SettingsUpdate.builder().retentionDays(1).enabled(false)
+                .trustedProxies(Arrays.asList("10.0.0.0/8", "192.168.0.0/16")).build());
+
+        assertEquals(Arrays.asList("event", "update"), order);
+        SecurityEvent event = log.events.get(0);
+        assertEquals("AUDIT_LOG_SETTINGS_SAVED", event.getEventType());
+        assertEquals("audit-log", event.getCategory());
+        assertEquals("security-event-log", event.getSource());
+        assertEquals(Outcome.SUCCESS, event.getOutcome());
+        assertEquals(Settings.PID, event.getTarget());
+        assertEquals(Arrays.asList("enabled", "retentionDays", "trustedProxies"), event.getDetailLists().get("changedKeys"));
+        assertEquals("true", event.getDetail().get("old.enabled"));
+        assertEquals("false", event.getDetail().get("new.enabled"));
+        assertEquals("365", event.getDetail().get("old.retentionDays"));
+        assertEquals("1", event.getDetail().get("new.retentionDays"));
+        assertEquals(Collections.singletonList("10.0.0.0/8"), event.getDetailLists().get("old.trustedProxies"));
+        assertEquals(Arrays.asList("10.0.0.0/8", "192.168.0.0/16"), event.getDetailLists().get("new.trustedProxies"));
+    }
+
+    @Test
+    public void reportsAWriteThatFails() throws IOException {
+        store();
+        doThrow(new IOException("disk")).when(configuration).update(any());
+
+        SaveResult result = service.save(SettingsUpdate.builder().queueSize(20).build());
+
+        assertFalse(result.isSaved());
+        assertTrue(result.getErrors().isEmpty());
+        assertTrue(result.getChangedKeys().isEmpty());
+        assertEquals(2, log.events.size());
+        SecurityEvent failure = log.events.get(1);
+        assertEquals("AUDIT_LOG_SETTINGS_SAVED", failure.getEventType());
+        assertEquals(Outcome.FAILURE, failure.getOutcome());
+        assertEquals(Collections.singletonList("queueSize"), failure.getDetailLists().get("changedKeys"));
+    }
+
+    @Test
+    public void reportsAConfigurationThatCannotBeRead() throws IOException {
+        when(configurationAdmin.getConfiguration(Settings.PID, "?")).thenThrow(new IOException("store"));
+
+        assertFalse(service.save(SettingsUpdate.builder().queueSize(20).build()).isSaved());
+        try {
+            service.read();
+            fail("The read must not give default values for settings that it cannot read");
+        } catch (IllegalStateException expected) {
+            // the caller reports the failure
+        }
+    }
+
+    @Test
+    public void savesAlsoWhenTheEventCannotBeRecorded() throws IOException {
+        store();
+        log.onEvent = () -> {
+            throw new IllegalStateException("log");
+        };
+
+        SaveResult result = service.save(SettingsUpdate.builder().queueSize(20).build());
+
+        assertTrue(result.isSaved());
+        assertEquals("20", written().get("queueSize"));
+        assertEquals(1, log.losses);
+    }
+
+    private static List<String> keysOf(SaveResult result) {
+        List<String> keys = new ArrayList<>();
+        for (SettingsError error : result.getErrors()) {
+            keys.add(error.getKey());
+        }
+        return keys;
+    }
+
+    private static String itemOf(SaveResult result, String key) {
+        for (SettingsError error : result.getErrors()) {
+            if (error.getKey().equals(key)) {
+                return error.getItem();
+            }
+        }
+        throw new AssertionError("No error for " + key);
+    }
+
+    /** A log that keeps the events that it receives. */
+    private static final class RecordingLog implements SecurityEventLog {
+
+        private final List<SecurityEvent> events = new ArrayList<>();
+        private Runnable onEvent = () -> { };
+        private int losses;
+
+        @Override
+        public void recordEvent(SecurityEvent event) {
+            onEvent.run();
+            events.add(event);
+        }
+
+        @Override
+        public void recordLoss() {
+            losses++;
+        }
+
+        @Override
+        public Settings settings() {
+            return Settings.parse(null);
+        }
+    }
+}
