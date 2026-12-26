@@ -18,8 +18,8 @@ Each spec does an action, then reads the log file of the module and looks for th
 | `03-privilegedToolEvents.cy.ts` | `PROVISIONING_API_CALL` and `GROOVY_CONSOLE_EXECUTION`, with the outcomes `success` and `denied`. |
 | `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
 | `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
-| `06-settingsApi.cy.ts` | The GraphQL API of the settings: a read, a save, the values that the server refuses, and `AUDIT_LOG_SETTINGS_SAVED` with the user, the old values and the new values. The spec also reads the configuration file after a save. |
-| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save, the errors, the question before a save that stops the record or can delete files, the keyboard and a window of 320 pixels. |
+| `06-settingsApi.cy.ts` | The GraphQL API of the settings: a read, a save and the values that the server refuses. `AUDIT_LOG_SETTINGS_SAVED`, with the user, the old values and the new values. The spec also reads the configuration file after a save. |
+| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save and the errors. The question before a save that stops the record or can delete files. The keyboard, and a window of 320 pixels. |
 
 The specs also check that the log contains no password, no session identifier, no script text and
 no configuration value. Each of these values is random, so a spec can search the whole log for it.
