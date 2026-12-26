@@ -3,9 +3,12 @@ package org.jahia.community.securityeventlog.config;
 import org.jahia.community.securityeventlog.context.CidrRange;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -18,18 +21,18 @@ public final class Settings {
     /** The PID of the OSGi configuration of the module. */
     public static final String PID = "org.jahia.community.securityeventlog";
 
-    static final String KEY_ENABLED = "enabled";
-    static final String KEY_DIRECTORY = "directory";
-    static final String KEY_FILE_NAME = "fileName";
-    static final String KEY_MAX_FILE_SIZE_MB = "maxFileSizeMb";
-    static final String KEY_RETENTION_DAYS = "retentionDays";
-    static final String KEY_MAX_TOTAL_SIZE_MB = "maxTotalSizeMb";
-    static final String KEY_FILE_PERMISSIONS = "filePermissions";
-    static final String KEY_QUEUE_SIZE = "queueSize";
-    static final String KEY_CLIENT_IP_HEADER = "clientIpHeader";
-    static final String KEY_TRUSTED_PROXIES = "trustedProxies";
-    static final String KEY_WATCHED_REQUESTS = "watchedRequests";
-    static final String KEY_LOG_FAILED_LOGIN_NAME = "logFailedLoginName";
+    public static final String KEY_ENABLED = "enabled";
+    public static final String KEY_DIRECTORY = "directory";
+    public static final String KEY_FILE_NAME = "fileName";
+    public static final String KEY_MAX_FILE_SIZE_MB = "maxFileSizeMb";
+    public static final String KEY_RETENTION_DAYS = "retentionDays";
+    public static final String KEY_MAX_TOTAL_SIZE_MB = "maxTotalSizeMb";
+    public static final String KEY_FILE_PERMISSIONS = "filePermissions";
+    public static final String KEY_QUEUE_SIZE = "queueSize";
+    public static final String KEY_CLIENT_IP_HEADER = "clientIpHeader";
+    public static final String KEY_TRUSTED_PROXIES = "trustedProxies";
+    public static final String KEY_WATCHED_REQUESTS = "watchedRequests";
+    public static final String KEY_LOG_FAILED_LOGIN_NAME = "logFailedLoginName";
 
     static final String DEFAULT_FILE_NAME = "security-events.log";
     static final int DEFAULT_MAX_FILE_SIZE_MB = 50;
@@ -41,10 +44,12 @@ public final class Settings {
 
     private static final String LIST_SEPARATOR = ",";
     private static final long BYTES_PER_MB = 1024L * 1024L;
-    private static final int MAX_QUEUE_SIZE = 1_000_000;
-    private static final int MAX_FILE_SIZE_MB = 10_240;
-    private static final int MAX_RETENTION_DAYS = 36_500;
-    private static final int MAX_TOTAL_SIZE_MB = 1_048_576;
+    private static final NumberLimit LIMIT_MAX_FILE_SIZE_MB = new NumberLimit(KEY_MAX_FILE_SIZE_MB, 1, 10_240);
+    private static final NumberLimit LIMIT_RETENTION_DAYS = new NumberLimit(KEY_RETENTION_DAYS, 0, 36_500);
+    private static final NumberLimit LIMIT_MAX_TOTAL_SIZE_MB = new NumberLimit(KEY_MAX_TOTAL_SIZE_MB, 0, 1_048_576);
+    private static final NumberLimit LIMIT_QUEUE_SIZE = new NumberLimit(KEY_QUEUE_SIZE, 1, 1_000_000);
+    private static final List<NumberLimit> LIMITS = Collections.unmodifiableList(Arrays.asList(
+            LIMIT_MAX_FILE_SIZE_MB, LIMIT_RETENTION_DAYS, LIMIT_MAX_TOTAL_SIZE_MB, LIMIT_QUEUE_SIZE));
     /** The user of Jahia reads and writes; the group and the others can only get the right to read. */
     private static final Pattern FILE_PERMISSIONS = Pattern.compile("rw-[r-]--[r-]--");
     private static final Pattern EVENT_TYPE = Pattern.compile("[A-Z][A-Z0-9_]{2,63}");
@@ -64,21 +69,23 @@ public final class Settings {
     private final List<WatchedRequest> watchedRequests;
     private final boolean logFailedLoginName;
     private final List<String> warnings;
+    private final Set<String> invalidKeys;
 
     private Settings(Reader reader) {
         this.enabled = reader.bool(KEY_ENABLED, true);
         this.directory = reader.text(KEY_DIRECTORY, "");
         this.fileName = reader.matching(KEY_FILE_NAME, FILE_NAME, DEFAULT_FILE_NAME);
-        this.maxFileSizeBytes = reader.number(KEY_MAX_FILE_SIZE_MB, DEFAULT_MAX_FILE_SIZE_MB, 1, MAX_FILE_SIZE_MB) * BYTES_PER_MB;
-        this.retentionDays = reader.number(KEY_RETENTION_DAYS, 0, 0, MAX_RETENTION_DAYS);
-        this.maxTotalSizeBytes = reader.number(KEY_MAX_TOTAL_SIZE_MB, DEFAULT_MAX_TOTAL_SIZE_MB, 0, MAX_TOTAL_SIZE_MB) * BYTES_PER_MB;
+        this.maxFileSizeBytes = reader.number(LIMIT_MAX_FILE_SIZE_MB, DEFAULT_MAX_FILE_SIZE_MB) * BYTES_PER_MB;
+        this.retentionDays = reader.number(LIMIT_RETENTION_DAYS, 0);
+        this.maxTotalSizeBytes = reader.number(LIMIT_MAX_TOTAL_SIZE_MB, DEFAULT_MAX_TOTAL_SIZE_MB) * BYTES_PER_MB;
         this.filePermissions = reader.matching(KEY_FILE_PERMISSIONS, FILE_PERMISSIONS, DEFAULT_FILE_PERMISSIONS);
-        this.queueSize = reader.number(KEY_QUEUE_SIZE, DEFAULT_QUEUE_SIZE, 1, MAX_QUEUE_SIZE);
+        this.queueSize = reader.number(LIMIT_QUEUE_SIZE, DEFAULT_QUEUE_SIZE);
         this.clientIpHeader = reader.matching(KEY_CLIENT_IP_HEADER, HEADER_NAME, "");
         this.trustedProxies = Collections.unmodifiableList(reader.ranges(KEY_TRUSTED_PROXIES));
         this.watchedRequests = Collections.unmodifiableList(reader.watched(KEY_WATCHED_REQUESTS));
         this.logFailedLoginName = reader.bool(KEY_LOG_FAILED_LOGIN_NAME, true);
         this.warnings = Collections.unmodifiableList(reader.warnings);
+        this.invalidKeys = Collections.unmodifiableSet(reader.invalidKeys);
     }
 
     /**
@@ -87,6 +94,24 @@ public final class Settings {
      */
     public static Settings parse(Map<String, ?> properties) {
         return new Settings(new Reader(properties == null ? Collections.emptyMap() : properties));
+    }
+
+    /** @return the smallest and the largest value of each key that holds a number */
+    public static List<NumberLimit> limits() {
+        return LIMITS;
+    }
+
+    /**
+     * @param key the name of a key
+     * @return the limits of the key, or null when the key does not hold a number
+     */
+    public static NumberLimit limitOf(String key) {
+        for (NumberLimit limit : LIMITS) {
+            if (limit.getKey().equals(key)) {
+                return limit;
+            }
+        }
+        return null;
     }
 
     /** @return true when the text can be the name of an event: capital letters, digits and '_' */
@@ -111,6 +136,11 @@ public final class Settings {
         return maxFileSizeBytes;
     }
 
+    /** @return the size at which the file is rotated, in megabytes */
+    public int getMaxFileSizeMb() {
+        return (int) (maxFileSizeBytes / BYTES_PER_MB);
+    }
+
     /** @return the number of days that a rotated file is kept; 0 keeps every file */
     public int getRetentionDays() {
         return retentionDays;
@@ -119,6 +149,11 @@ public final class Settings {
     /** @return the largest total size of the rotated files; 0 sets no limit */
     public long getMaxTotalSizeBytes() {
         return maxTotalSizeBytes;
+    }
+
+    /** @return the largest total size of the rotated files, in megabytes; 0 sets no limit */
+    public int getMaxTotalSizeMb() {
+        return (int) (maxTotalSizeBytes / BYTES_PER_MB);
     }
 
     /** @return the POSIX permissions of each log file, such as rw-r----- */
@@ -143,6 +178,24 @@ public final class Settings {
         return watchedRequests;
     }
 
+    /** @return the addresses and the ranges of the reverse proxies, each one as its text */
+    public List<String> getTrustedProxyTexts() {
+        return texts(trustedProxies);
+    }
+
+    /** @return the rules of the requests to record, each one as its text */
+    public List<String> getWatchedRequestTexts() {
+        return texts(watchedRequests);
+    }
+
+    private static List<String> texts(List<?> items) {
+        List<String> texts = new ArrayList<>(items.size());
+        for (Object item : items) {
+            texts.add(item.toString());
+        }
+        return Collections.unmodifiableList(texts);
+    }
+
     /** @return true when a failed login records the user name that the client sent */
     public boolean isLogFailedLoginName() {
         return logFailedLoginName;
@@ -151,6 +204,11 @@ public final class Settings {
     /** @return one text for each value that was not valid; it names the key, never the value */
     public List<String> getWarnings() {
         return warnings;
+    }
+
+    /** @return the keys whose value was not valid: a default applies, or an entry of a list is ignored */
+    public Set<String> getInvalidKeys() {
+        return invalidKeys;
     }
 
     /**
@@ -181,11 +239,43 @@ public final class Settings {
         return null;
     }
 
+    /** The smallest and the largest value of a key that holds a number. */
+    public static final class NumberLimit {
+
+        private final String key;
+        private final int min;
+        private final int max;
+
+        NumberLimit(String key, int min, int max) {
+            this.key = key;
+            this.min = min;
+            this.max = max;
+        }
+
+        public String getKey() {
+            return key;
+        }
+
+        public int getMin() {
+            return min;
+        }
+
+        public int getMax() {
+            return max;
+        }
+
+        /** @return true when the number is not below the smallest value and not above the largest one */
+        public boolean accepts(int number) {
+            return number >= min && number <= max;
+        }
+    }
+
     /** Reads the values of the configuration and gathers the warnings. */
     private static final class Reader {
 
         private final Map<String, ?> properties;
         private final List<String> warnings = new ArrayList<>();
+        private final Set<String> invalidKeys = new LinkedHashSet<>();
 
         Reader(Map<String, ?> properties) {
             this.properties = properties;
@@ -204,24 +294,25 @@ public final class Settings {
             if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
                 return Boolean.parseBoolean(value);
             }
-            warnings.add(key + " is not true or false: the default applies");
+            warn(key, " is not true or false: the default applies");
             return defaultValue;
         }
 
-        int number(String key, int defaultValue, int min, int max) {
+        int number(NumberLimit limit, int defaultValue) {
+            String key = limit.getKey();
             String value = text(key, "");
             if (value.isEmpty()) {
                 return defaultValue;
             }
             try {
                 int number = Integer.parseInt(value);
-                if (number >= min && number <= max) {
+                if (limit.accepts(number)) {
                     return number;
                 }
             } catch (NumberFormatException e) {
                 // reported below
             }
-            warnings.add(key + " is not a number from " + min + " to " + max + ": the default applies");
+            warn(key, " is not a number from " + limit.getMin() + " to " + limit.getMax() + ": the default applies");
             return defaultValue;
         }
 
@@ -233,7 +324,7 @@ public final class Settings {
             if (pattern.matcher(value).matches()) {
                 return value;
             }
-            warnings.add(key + " is not valid: the default applies");
+            warn(key, " is not valid: the default applies");
             return defaultValue;
         }
 
@@ -242,7 +333,7 @@ public final class Settings {
             for (String item : items(text(key, ""))) {
                 CidrRange range = CidrRange.parse(item);
                 if (range == null) {
-                    warnings.add(key + " holds an entry that is not an address range: the entry is ignored");
+                    warn(key, " holds an entry that is not an address range: the entry is ignored");
                 } else {
                     ranges.add(range);
                 }
@@ -257,12 +348,18 @@ public final class Settings {
             for (String item : items(value)) {
                 WatchedRequest rule = WatchedRequest.parse(item);
                 if (rule == null) {
-                    warnings.add(key + " holds a rule that is not EVENT_TYPE:METHOD:/path: the rule is ignored");
+                    warn(key, " holds a rule that is not EVENT_TYPE:METHOD:/path: the rule is ignored");
                 } else {
                     rules.add(rule);
                 }
             }
             return rules;
+        }
+
+        /** A warning names the key and never the value. */
+        private void warn(String key, String problem) {
+            warnings.add(key + problem);
+            invalidKeys.add(key);
         }
 
         private static List<String> items(String value) {

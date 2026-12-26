@@ -81,6 +81,47 @@ public class SettingsTest {
     }
 
     @Test
+    public void namesEachKeyWhoseValueIsNotValid() {
+        Settings settings = parse("enabled", "yes", "maxFileSizeMb", "0", "retentionDays", "-1", "maxTotalSizeMb", "x",
+                "queueSize", "many", "clientIpHeader", "X Forwarded", "trustedProxies", "10.0.0.0/8, proxy.local",
+                "watchedRequests", "lower:POST:/x, GOOD_ONE:POST:/y", "logFailedLoginName", "maybe",
+                "fileName", "../x", "filePermissions", "rwxrwxrwx");
+
+        assertEquals(new java.util.TreeSet<>(java.util.Arrays.asList("clientIpHeader", "enabled", "fileName",
+                "filePermissions", "logFailedLoginName", "maxFileSizeMb", "maxTotalSizeMb", "queueSize", "retentionDays",
+                "trustedProxies", "watchedRequests")), new java.util.TreeSet<>(settings.getInvalidKeys()));
+    }
+
+    @Test
+    public void namesNoKeyWhenEveryValueIsValid() {
+        assertTrue(Settings.parse(null).getInvalidKeys().isEmpty());
+        assertTrue(parse("trustedProxies", "10.0.0.0/8", "watchedRequests", "").getInvalidKeys().isEmpty());
+    }
+
+    @Test
+    public void givesTheSizesInMegabytesAndTheListsAsTexts() {
+        Settings settings = parse("maxFileSizeMb", "5", "maxTotalSizeMb", "0", "trustedProxies", "10.0.0.0/8, ::1",
+                "watchedRequests", "TOOLS_ACCESS:*:/modules/tools");
+
+        assertEquals(5, settings.getMaxFileSizeMb());
+        assertEquals(0, settings.getMaxTotalSizeMb());
+        assertEquals(java.util.Arrays.asList("10.0.0.0/8", "::1"), settings.getTrustedProxyTexts());
+        assertEquals(java.util.Collections.singletonList("TOOLS_ACCESS:*:/modules/tools"), settings.getWatchedRequestTexts());
+    }
+
+    @Test
+    public void givesTheLimitsOfEachNumber() {
+        assertEquals(1, Settings.limitOf("maxFileSizeMb").getMin());
+        assertEquals(10_240, Settings.limitOf("maxFileSizeMb").getMax());
+        assertEquals(0, Settings.limitOf("retentionDays").getMin());
+        assertEquals(36_500, Settings.limitOf("retentionDays").getMax());
+        assertEquals(1_048_576, Settings.limitOf("maxTotalSizeMb").getMax());
+        assertEquals(1_000_000, Settings.limitOf("queueSize").getMax());
+        assertNull(Settings.limitOf("enabled"));
+        assertEquals(4, Settings.limits().size());
+    }
+
+    @Test
     public void recordsNoRequestWhenTheKeyIsPresentAndEmpty() {
         assertTrue(parse("watchedRequests", "").getWatchedRequests().isEmpty());
     }
