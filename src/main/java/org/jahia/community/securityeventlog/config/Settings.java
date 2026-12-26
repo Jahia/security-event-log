@@ -47,7 +47,7 @@ public final class Settings {
     private static final NumberLimit LIMIT_MAX_FILE_SIZE_MB = new NumberLimit(KEY_MAX_FILE_SIZE_MB, 1, 10_240);
     private static final NumberLimit LIMIT_RETENTION_DAYS = new NumberLimit(KEY_RETENTION_DAYS, 0, 36_500);
     private static final NumberLimit LIMIT_MAX_TOTAL_SIZE_MB = new NumberLimit(KEY_MAX_TOTAL_SIZE_MB, 0, 1_048_576);
-    private static final NumberLimit LIMIT_QUEUE_SIZE = new NumberLimit(KEY_QUEUE_SIZE, 1, 1_000_000);
+    private static final NumberLimit LIMIT_QUEUE_SIZE = new NumberLimit(KEY_QUEUE_SIZE, 100, 1_000_000);
     private static final List<NumberLimit> LIMITS = Collections.unmodifiableList(Arrays.asList(
             LIMIT_MAX_FILE_SIZE_MB, LIMIT_RETENTION_DAYS, LIMIT_MAX_TOTAL_SIZE_MB, LIMIT_QUEUE_SIZE));
     /** The user of Jahia reads and writes; the group and the others can only get the right to read. */

@@ -141,20 +141,42 @@ public class SecurityEventLogImplTest {
     }
 
     @Test
-    public void keepsAFixedNumberOfEventsWhileItIsDisabledAndCountsTheOthersAsLost() {
+    public void keepsTheNewestEventsWhileItIsDisabledAndCountsTheOthersAsLost() {
         SecurityEventLogImpl log = log();
         log.activate(Map.of("enabled", "false"));
 
         for (int i = 0; i < SecurityEventLogImpl.MAX_HELD_LINES + 3; i++) {
-            log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+            log.recordEvent(SecurityEvent.builder("AUDIT_LOG_SETTINGS_SAVED", "audit-log", "security-event-log")
+                    .target("save-" + i).build());
         }
         log.modified(Map.of("enabled", "true"));
         log.deactivate();
 
-        long saved = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\"")).count();
-        assertEquals(SecurityEventLogImpl.MAX_HELD_LINES, saved);
+        List<String> saved = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\""))
+                .collect(Collectors.toList());
+        assertEquals(SecurityEventLogImpl.MAX_HELD_LINES, saved.size());
+        // The last save is the one that turns the log on again: the log keeps the newest events.
+        assertTrue(saved.get(0), saved.get(0).contains("\"target\":\"save-3\""));
+        assertTrue(saved.get(saved.size() - 1).contains("\"target\":\"save-" + (SecurityEventLogImpl.MAX_HELD_LINES + 2) + "\""));
         String lost = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_EVENTS_LOST\"")).findFirst().orElse("");
         assertTrue(lines.toString(), lost.contains("\"count\":\"3\""));
+    }
+
+    @Test
+    public void countsTheEventsThatWaitedWhenItStopsBeforeTheLogIsOnAgain() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+
+        log.deactivate();
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        // The same instance reports them at its next start. A new instance cannot know them.
+        assertEquals(0, lines.stream().filter(line -> line.contains("AUDIT_LOG_SETTINGS_SAVED")).count());
+        String lost = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_EVENTS_LOST\"")).findFirst().orElse("");
+        assertTrue(lines.toString(), lost.contains("\"count\":\"2\""));
     }
 
     @Test
@@ -187,11 +209,11 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = log();
         log.activate(new HashMap<>());
 
-        log.modified(Map.of("queueSize", "5"));
+        log.modified(Map.of("queueSize", "500"));
         log.deactivate();
 
         assertEquals(2, opened.size());
-        assertEquals(5, log.settings().getQueueSize());
+        assertEquals(500, log.settings().getQueueSize());
         assertTrue(lines.get(1).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_CHANGED\""));
     }
 
@@ -349,7 +371,7 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> stuckSink);
         log.activate(new HashMap<>());
         assertTrue(stuck.await(5, TimeUnit.SECONDS));
-        Thread change = new Thread(() -> log.modified(Map.of("queueSize", "5")));
+        Thread change = new Thread(() -> log.modified(Map.of("queueSize", "500")));
         change.start();
         // The change must wait for the writer thread, which waits for the disk.
         awaitTimedWait(change);
@@ -388,7 +410,7 @@ public class SecurityEventLogImplTest {
             return oldSink;
         });
         log.activate(new HashMap<>());
-        Map<String, Object> changed = Map.of("queueSize", "5");
+        Map<String, Object> changed = Map.of("queueSize", "500");
 
         assertThrows(IllegalStateException.class, () -> log.modified(changed));
 
@@ -448,7 +470,7 @@ public class SecurityEventLogImplTest {
         log.activate(new HashMap<>());
         log.recordEvent(event("USER_CREATED"));
 
-        log.modified(Map.of("queueSize", "5"));
+        log.modified(Map.of("queueSize", "500"));
         log.deactivate();
 
         // The first writer lost its start event and the event of the user, and its file has no report.

@@ -94,6 +94,21 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     @Deactivate
     public void deactivate() {
         replaceWriter(EVENT_STOPPED, null, null);
+        dropHeldLines();
+    }
+
+    /** The events that waited for the log to be on again have no file to go to: they are counted. */
+    private void dropHeldLines() {
+        int dropped;
+        synchronized (heldLines) {
+            dropped = heldLines.size();
+            heldLines.clear();
+        }
+        if (dropped > 0) {
+            unreportedLoss.addAndGet(dropped);
+            LOGGER.error("{} security event(s) about the log itself waited for the log to be on again, and the module "
+                    + "stops first: they are lost", dropped);
+        }
     }
 
     /**
@@ -163,7 +178,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
 
     /**
      * Keeps the line of an event for the next writer. The line is built now, so it has the time, the
-     * user and the address of this moment. An event that finds no room is counted as lost.
+     * user and the address of this moment. When there is no room, the oldest line goes and is counted
+     * as lost.
      */
     private void hold(SecurityEvent event) {
         String line;
@@ -175,13 +191,18 @@ public class SecurityEventLogImpl implements SecurityEventLog {
                     event.getEventType(), e);
             return;
         }
+        boolean isFull;
         synchronized (heldLines) {
-            if (heldLines.size() < MAX_HELD_LINES) {
-                heldLines.add(line);
-                return;
+            isFull = heldLines.size() >= MAX_HELD_LINES;
+            if (isFull) {
+                // The newest events stay: the last one says who turned the log on again.
+                heldLines.poll();
             }
+            heldLines.add(line);
         }
-        unreportedLoss.incrementAndGet();
+        if (isFull) {
+            unreportedLoss.incrementAndGet();
+        }
     }
 
     /** Gives the writer the lines that waited for it. A line that the writer refuses is counted by it. */

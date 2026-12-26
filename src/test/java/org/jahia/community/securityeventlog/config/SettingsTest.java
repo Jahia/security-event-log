@@ -116,7 +116,11 @@ public class SettingsTest {
         assertEquals(0, Settings.limitOf("retentionDays").getMin());
         assertEquals(36_500, Settings.limitOf("retentionDays").getMax());
         assertEquals(1_048_576, Settings.limitOf("maxTotalSizeMb").getMax());
+        // A queue of a few events would lose the events of one busy second.
+        assertEquals(100, Settings.limitOf("queueSize").getMin());
         assertEquals(1_000_000, Settings.limitOf("queueSize").getMax());
+        assertEquals(Settings.parse(null).getQueueSize(), Settings.parse(java.util.Map.of("queueSize", "99")).getQueueSize());
+        assertEquals(100, Settings.parse(java.util.Map.of("queueSize", "100")).getQueueSize());
         assertNull(Settings.limitOf("enabled"));
         assertEquals(4, Settings.limits().size());
     }
