@@ -2,24 +2,27 @@
   "label": {
     "menu_entry": "Security event log",
     "title": "Security event log",
-    "description": "The module writes one line for each security event of this server, in a file that your SIEM collects. Use this screen to change its settings. Each change is recorded in the log, with your user name.",
+    "description": "The module writes one line for each security event of this server, in a file that your SIEM (security information and event management system) collects. Use this screen to change its settings. Each change is recorded in the log, with your user name.",
     "loading": "The settings are loading.",
     "save": "Save",
-    "saving": "Saving…",
     "reset": "Undo my changes"
   },
   "status": {
+    "saving": "The settings are being saved.",
     "saved": "The settings are saved.",
     "unchanged": "The settings already hold these values. Nothing changed.",
-    "invalid": "Some values are not valid. The settings are not saved.",
+    "invalid_one": "1 value is not valid. The settings are not saved.",
+    "invalid_other": "{{count}} values are not valid. The settings are not saved.",
     "saveError": "The settings are not saved. Read the log of Jahia, then try again.",
+    "reverted": "Your changes are undone. The form shows the saved settings.",
+    "notSaved": "Nothing is saved. Your changes are still in the form.",
     "loadError": "The settings cannot be read. Make sure that your account has the role Security Event Log administrator, then load the page again."
   },
   "warning": {
     "invalidKeys": "The stored configuration holds a value that is not valid for: {{keys}}. The module uses the default value, or ignores the entry. Save this form to store valid values."
   },
   "section": {
-    "recording": "Record",
+    "recording": "What the module records",
     "files": "Log files",
     "source": "Client address",
     "requests": "Recorded requests"
@@ -35,51 +38,60 @@
     },
     "maxFileSizeMb": {
       "label": "Largest size of the active file, in megabytes",
-      "hint": "The module starts a new file when the active file reaches this size, and when the UTC day changes. From {{min}} to {{max}}."
+      "hint": "Required. The module starts a new file when the active file reaches this size. It also starts a new file each day at 00:00 UTC (Coordinated Universal Time). From {{min}} to {{max}}."
     },
     "retentionDays": {
       "label": "Days that an old file is kept",
-      "hint": "The module deletes an old file after this number of days. The value 0 sets no limit of age. From {{min}} to {{max}}."
+      "hint": "Required. The module deletes an old file after this number of days. The value 0 sets no limit of age. From {{min}} to {{max}}."
     },
     "maxTotalSizeMb": {
       "label": "Largest total size of the old files, in megabytes",
-      "hint": "When the old files are larger, the module deletes the oldest ones. The value 0 sets no limit of size: failed logins can then fill the disk. From {{min}} to {{max}}."
+      "hint": "Required. When the old files are larger, the module deletes the oldest ones. The value 0 sets no limit of size: failed logins can then fill the disk. From {{min}} to {{max}}."
     },
     "queueSize": {
       "label": "Events that can wait for the disk",
-      "hint": "When more events wait, the module loses the new ones and reports their number in the log. From {{min}} to {{max}}."
+      "hint": "Required. When more events wait, the module loses the new ones and reports their number in the log. From {{min}} to {{max}}."
     },
     "clientIpHeader": {
-      "label": "Header that gives the client address",
-      "hint": "The header of your reverse proxy, for example X-Forwarded-For. The module reads it only on a connection from a trusted proxy. Leave it empty to use the address of the connection."
+      "label": "HTTP header that gives the client address",
+      "hint": "A reverse proxy is a server that receives the requests of the clients and sends them to Jahia. Type the name of the HTTP header in which your reverse proxy gives the address of the client, for example X-Forwarded-For. The module reads it only on a connection from a trusted proxy. Leave the field empty to use the address of the connection."
     },
     "trustedProxies": {
       "label": "Trusted proxies",
-      "hint": "The addresses or CIDR ranges of your reverse proxies, one on each line. For example 10.0.0.0/8 or 192.168.1.10."
+      "hint": "The addresses of your reverse proxies, one on each line. An entry is one address, such as 192.168.1.10, or a range of addresses in the CIDR (Classless Inter-Domain Routing) form, such as 10.0.0.0/8."
     },
     "watchedRequests": {
       "label": "Requests to record",
-      "hint": "One rule on each line, written EVENT_TYPE:METHOD:/path. The method * matches every method. A rule can end with ?name=value to record only the requests that have this value of this parameter. Leave the field empty to record no request."
+      "hint": "One rule on each line, written NAME:METHOD:/path. NAME is the event type that the log gives to the request: choose it, with capital letters, digits and underscores. METHOD is an HTTP method such as POST, or * for every method. For example: PROVISIONING_API_CALL:POST:/modules/api/provisioning. A rule can end with ?name=value to record only the requests that have this value of this parameter. Leave the field empty to record no request."
     }
   },
   "file": {
     "path": "Active file on this server",
     "unknown": "Not known: the module has no folder for its file.",
     "permissions": "Permissions of the files",
-    "note": "The folder, the name and the permissions of the file do not change on this screen. Change them in the file org.jahia.community.securityeventlog.cfg, in the karaf/etc folder of Jahia. In a cluster, each server writes its own file."
+    "access": {
+      "none": "Only the system account of Jahia can read the files.",
+      "group": "The system account of Jahia and its group can read the files.",
+      "others": "The system account of Jahia and the accounts outside its group can read the files.",
+      "all": "Every account of the server can read the files."
+    },
+    "note": "The folder, the name and the permissions of the file do not change on this screen. Change them in the file org.jahia.community.securityeventlog.cfg, in the karaf/etc folder of the Jahia installation. When several Jahia servers work together, each server writes its own file."
   },
   "confirm": {
-    "title": "Stop the record of security events?",
-    "text": "After this change, the module records no event and your SIEM receives nothing from this server. The log keeps one last event, which names you and this change.",
-    "confirm": "Stop the record",
-    "cancel": "Keep the record on"
+    "title": "Confirm this change",
+    "stop": "After this change, the module records no event and your SIEM receives nothing from this server. The log keeps one last event, which names you and this change.",
+    "delete": "After this change, the module can delete old log files at once. A deleted file cannot be restored.",
+    "confirm": "Save this change",
+    "cancel": "Go back without saving"
   },
   "error": {
     "number": "Type a whole number from {{min}} to {{max}}.",
-    "clientIpHeader": "Type a header name of 64 characters at most, with letters, digits and hyphens only.",
-    "trustedProxies": "The list of the trusted proxies is not valid. It holds 100 entries at most.",
-    "trustedProxiesItem": "The entry “{{item}}” is not an address or a CIDR range.",
-    "watchedRequests": "The list of the rules is not valid. It holds 100 rules at most, and a rule has 512 characters at most.",
-    "watchedRequestsItem": "The rule “{{item}}” is not written EVENT_TYPE:METHOD:/path. The event type holds capital letters, digits and underscores, and the path starts with a slash."
+    "clientIpHeader": "Type a header name of 64 characters at most, with letters, digits and hyphens only. For example: X-Forwarded-For.",
+    "trustedProxies": "The list is not valid. Keep 100 entries at most, and type each entry as an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
+    "trustedProxiesItem_one": "This entry is not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
+    "trustedProxiesItem_other": "These {{count}} entries are not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
+    "watchedRequests": "The list is not valid. Keep 100 rules at most, and 512 characters at most in a rule.",
+    "watchedRequestsItem_one": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and the path starts with a slash.",
+    "watchedRequestsItem_other": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and the path starts with a slash."
   }
 }

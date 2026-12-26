@@ -5,11 +5,13 @@ import styles from './SettingsScreen.module.css';
 import {SAVE_SETTINGS} from './settings.gql';
 import {CheckboxField, ListField, TextField} from './fields';
 import {
+    FIELD_ORDER,
     firstInvalidField,
     isDirty,
-    isStopping,
     limitsByKey,
     NUMBER_KEYS,
+    permissionAccess,
+    riskyChanges,
     serverErrors,
     toForm,
     toVariables,
@@ -18,11 +20,15 @@ import {
 
 const NAMESPACE = 'security-event-log';
 const STATUS_CLASS = {
+    saving: 'sel_alert--info',
     saved: 'sel_alert--success',
     unchanged: 'sel_alert--info',
+    reverted: 'sel_alert--info',
+    notSaved: 'sel_alert--info',
     invalid: 'sel_alert--error',
     saveError: 'sel_alert--error'
 };
+const SAVE_BUTTON = 'save';
 
 /**
  * The form of the settings. The server checks each value again and records each change.
@@ -36,66 +42,79 @@ export const SettingsForm = ({settings, onSaved}) => {
     const limits = useMemo(() => limitsByKey(settings.limits), [settings]);
     const [form, setForm] = useState(loaded);
     const [errors, setErrors] = useState({});
-    const [status, setStatus] = useState(null);
-    const [isConfirming, setIsConfirming] = useState(false);
-    const fieldRefs = useRef({});
-    const cancelRef = useRef(null);
+    // The number changes at each message, so the same message twice in a row is announced twice.
+    const [status, setStatus] = useState({name: null, number: 0});
+    const [risks, setRisks] = useState([]);
+    // The control that takes the focus after the next render: a field with an error, or a button.
+    const [focusRequest, setFocusRequest] = useState({target: null, number: 0});
+    const controls = useRef({});
     const [saveSettings, {loading: saving}] = useMutation(SAVE_SETTINGS);
+    const isConfirming = risks.length > 0;
+    const canReset = !saving && isDirty(loaded, form);
 
     // The form shows the stored values again after each save.
     useEffect(() => {
         setForm(loaded);
     }, [loaded]);
 
-    // The question takes the focus when it appears, on the answer that changes nothing.
+    // The focus moves after the render, when the field already has its error and its state.
     useEffect(() => {
-        if (isConfirming) {
-            cancelRef.current?.focus();
+        if (focusRequest.target) {
+            controls.current[focusRequest.target]?.focus();
         }
-    }, [isConfirming]);
+    }, [focusRequest]);
 
     const refOf = name => element => {
-        fieldRefs.current[name] = element;
+        controls.current[name] = element;
     };
+
+    const say = name => setStatus(previous => ({name, number: previous.number + 1}));
+    const moveFocusTo = target => setFocusRequest(previous => ({target, number: previous.number + 1}));
 
     const handleChange = (name, value) => {
         setForm(previous => ({...previous, [name]: value}));
-        setStatus(null);
-        setIsConfirming(false);
+        // The error of a field goes away when the user changes its value.
+        setErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== name)));
+        say(null);
+        setRisks([]);
     };
 
     const showErrors = found => {
         setErrors(found);
-        setStatus('invalid');
-        fieldRefs.current[firstInvalidField(found)]?.focus();
+        setStatus(previous => ({name: 'invalid', number: previous.number + 1, count: Object.keys(found).length}));
+        moveFocusTo(firstInvalidField(found));
     };
 
     const save = async () => {
-        setIsConfirming(false);
+        say('saving');
         let answer;
         try {
             const result = await saveSettings({variables: toVariables(form)});
             answer = result.data?.securityEventLog?.saveSettings;
         } catch (_) {
             // The server logs the cause. The screen says only that nothing is saved.
-            setStatus('saveError');
+            say('saveError');
             return;
         }
 
         if (answer?.saved) {
             setErrors({});
-            setStatus(answer.changedKeys.length > 0 ? 'saved' : 'unchanged');
+            say(answer.changedKeys.length > 0 ? 'saved' : 'unchanged');
             // A reload that fails must not hide that the save succeeded: the form keeps its values.
             await Promise.resolve(onSaved()).catch(() => undefined);
         } else if (answer?.errors?.length > 0) {
             showErrors(serverErrors(answer.errors, limits));
         } else {
-            setStatus('saveError');
+            say('saveError');
         }
     };
 
     const handleSubmit = event => {
         event.preventDefault();
+        if (saving || isConfirming) {
+            return;
+        }
+
         const found = validate(form, limits);
         if (Object.keys(found).length > 0) {
             showErrors(found);
@@ -103,31 +122,57 @@ export const SettingsForm = ({settings, onSaved}) => {
         }
 
         setErrors({});
-        setStatus(null);
-        if (isStopping(loaded, form)) {
-            setIsConfirming(true);
+        const risky = riskyChanges(loaded, form);
+        if (risky.length > 0) {
+            say(null);
+            setRisks(risky);
+            // The question takes the focus, on the answer that changes nothing.
+            moveFocusTo('confirm-cancel');
             return;
         }
 
         save();
     };
 
+    // The question goes away with the button that has the focus: the save button takes the focus.
+    const closeQuestion = () => {
+        setRisks([]);
+        moveFocusTo(SAVE_BUTTON);
+    };
+
+    const handleCancel = () => {
+        closeQuestion();
+        say('notSaved');
+    };
+
+    const handleConfirm = () => {
+        closeQuestion();
+        save();
+    };
+
     const handleReset = () => {
+        if (!canReset) {
+            return;
+        }
+
         setForm(loaded);
         setErrors({});
-        setStatus(null);
-        setIsConfirming(false);
+        setRisks([]);
+        say('reverted');
     };
 
     const errorOf = name => (errors[name] ? t(errors[name].message, errors[name].values) : '');
     const textOf = (name, part) => t(`field.${name}.${part}`, limits[name] || {});
+    // The warning names a key as the screen names it, and keeps the key of the file beside it.
+    const nameOf = key => (FIELD_ORDER.includes(key) ? `${t(`field.${key}.label`)} (${key})` : key);
+    const access = permissionAccess(settings.filePermissions);
 
     return (
         <form noValidate className={styles.sel_form} onSubmit={handleSubmit}>
             {settings.invalidKeys.length > 0 && (
-                <div role="status" className={`${styles.sel_alert} ${styles['sel_alert--warning']}`}>
-                    {t('warning.invalidKeys', {keys: settings.invalidKeys.join(', ')})}
-                </div>
+                <p className={`${styles.sel_alert} ${styles['sel_alert--warning']}`} data-sel-role="invalid-keys">
+                    {t('warning.invalidKeys', {keys: settings.invalidKeys.map(nameOf).join(', ')})}
+                </p>
             )}
 
             <section aria-labelledby="sel-section-recording" className={styles.sel_section}>
@@ -156,13 +201,17 @@ export const SettingsForm = ({settings, onSaved}) => {
                     <dt>{t('file.path')}</dt>
                     <dd data-sel-role="log-file">{settings.logFile || t('file.unknown')}</dd>
                     <dt>{t('file.permissions')}</dt>
-                    <dd data-sel-role="file-permissions">{settings.filePermissions}</dd>
+                    <dd>
+                        <span data-sel-role="file-permissions">{settings.filePermissions}</span>
+                        {access && <span className={styles.sel_factNote} data-sel-role="file-access">{t(`file.access.${access}`)}</span>}
+                    </dd>
                 </dl>
                 <p className={styles.sel_hint}>{t('file.note')}</p>
                 {NUMBER_KEYS.map(name => (
                     <TextField
                         key={name}
                         ref={refOf(name)}
+                        isRequired
                         name={name}
                         label={textOf(name, 'label')}
                         hint={textOf(name, 'hint')}
@@ -210,64 +259,68 @@ export const SettingsForm = ({settings, onSaved}) => {
             </section>
 
             <div className={styles.sel_footer}>
-                <div role="status" aria-live="polite" aria-atomic="true" data-sel-role="status">
-                    {status && (
-                        <div className={`${styles.sel_alert} ${styles[STATUS_CLASS[status]]}`}>
-                            {t(`status.${status}`)}
-                        </div>
+                <div role="status" data-sel-role="status">
+                    {status.name && (
+                        <p key={status.number} className={`${styles.sel_alert} ${styles[STATUS_CLASS[status.name]]}`}>
+                            {t(`status.${status.name}`, {count: status.count})}
+                        </p>
                     )}
                 </div>
-                {isConfirming ? (
+                {isConfirming && (
                     <div
                         role="group"
                         aria-labelledby="sel-confirm-title"
-                        aria-describedby="sel-confirm-text"
                         className={`${styles.sel_alert} ${styles['sel_alert--warning']}`}
                         data-sel-role="confirm"
                     >
                         <p id="sel-confirm-title" className={styles.sel_confirmTitle}>{t('confirm.title')}</p>
-                        <p id="sel-confirm-text">{t('confirm.text')}</p>
+                        <div id="sel-confirm-text">
+                            {risks.map(risk => <p key={risk} data-sel-role={`confirm-${risk}`}>{t(`confirm.${risk}`)}</p>)}
+                        </div>
                         <div className={styles.sel_actions}>
                             <button
-                                ref={cancelRef}
+                                ref={refOf('confirm-cancel')}
                                 type="button"
                                 className={styles.sel_button}
+                                aria-describedby="sel-confirm-title sel-confirm-text"
                                 data-sel-role="confirm-cancel"
-                                onClick={() => setIsConfirming(false)}
+                                onClick={handleCancel}
                             >
                                 {t('confirm.cancel')}
                             </button>
                             <button
                                 type="button"
                                 className={`${styles.sel_button} ${styles['sel_button--danger']}`}
-                                data-sel-role="confirm-stop"
-                                onClick={save}
+                                aria-describedby="sel-confirm-text"
+                                data-sel-role="confirm-save"
+                                onClick={handleConfirm}
                             >
                                 {t('confirm.confirm')}
                             </button>
                         </div>
                     </div>
-                ) : (
-                    <div className={styles.sel_actions}>
-                        <button
-                            type="submit"
-                            className={`${styles.sel_button} ${styles['sel_button--primary']}`}
-                            disabled={saving}
-                            data-sel-role="save"
-                        >
-                            {saving ? t('label.saving') : t('label.save')}
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.sel_button}
-                            disabled={saving || !isDirty(loaded, form)}
-                            data-sel-role="reset"
-                            onClick={handleReset}
-                        >
-                            {t('label.reset')}
-                        </button>
-                    </div>
                 )}
+                {/* The two buttons stay in the page and keep the focus: aria-disabled says when one does nothing. */}
+                <div className={styles.sel_actions} hidden={isConfirming}>
+                    <button
+                        ref={refOf(SAVE_BUTTON)}
+                        type="submit"
+                        className={`${styles.sel_button} ${styles['sel_button--primary']}`}
+                        aria-disabled={saving ? 'true' : undefined}
+                        data-sel-role="save"
+                    >
+                        {t('label.save')}
+                    </button>
+                    <button
+                        type="button"
+                        className={styles.sel_button}
+                        aria-disabled={canReset ? undefined : 'true'}
+                        data-sel-role="reset"
+                        onClick={handleReset}
+                    >
+                        {t('label.reset')}
+                    </button>
+                </div>
             </div>
         </form>
     );

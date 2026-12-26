@@ -65,27 +65,29 @@ describe('The administration screen of the settings', () => {
     });
 
     it('saves a change, says so, and the log records it with the user', () => {
-        const days = (original.retentionDays || 0) + 11;
+        const size = original.queueSize + 11;
         openScreenAs(admin);
 
-        field('retentionDays').clear();
-        field('retentionDays').type(String(days));
+        field('queueSize').clear();
+        field('queueSize').type(String(size));
         part('save').click();
 
         part('status').should('contain.text', 'The settings are saved.');
-        field('retentionDays').should('have.value', String(days));
+        field('queueSize').should('have.value', String(size));
+        // The save button keeps the focus, so a keyboard user does not lose their place.
+        cy.focused().should('have.attr', 'data-sel-role', 'save');
         findEvent(start, {
             eventType: 'AUDIT_LOG_SETTINGS_SAVED',
             actor: admin.username,
             target: PID,
-            'detail.old.retentionDays': String(original.retentionDays),
-            'detail.new.retentionDays': String(days)
+            'detail.old.queueSize': String(original.queueSize),
+            'detail.new.queueSize': String(size)
         }).then(event => {
-            expect(event.detail.changedKeys).to.deep.equal(['retentionDays']);
+            expect(event.detail.changedKeys).to.deep.equal(['queueSize']);
         });
         cy.apolloClient();
         readSettings().then(answer => {
-            expect(answer.value.retentionDays).to.equal(days);
+            expect(answer.value.queueSize).to.equal(size);
         });
     });
 
@@ -96,10 +98,10 @@ describe('The administration screen of the settings', () => {
         field('maxFileSizeMb').type('0');
         part('save').click();
 
-        part('status').should('contain.text', 'Some values are not valid. The settings are not saved.');
+        part('status').should('have.text', '1 value is not valid. The settings are not saved.');
         cy.get('#sel-maxFileSizeMb-error').should('have.text', 'Type a whole number from 1 to 10240.');
         field('maxFileSizeMb').should('have.attr', 'aria-invalid', 'true');
-        field('maxFileSizeMb').should('have.attr', 'aria-describedby', 'sel-maxFileSizeMb-hint sel-maxFileSizeMb-error');
+        field('maxFileSizeMb').should('have.attr', 'aria-describedby', 'sel-maxFileSizeMb-error sel-maxFileSizeMb-hint');
         cy.focused().should('have.attr', 'id', 'sel-maxFileSizeMb');
         cy.apolloClient();
         readSettings().then(answer => {
@@ -115,7 +117,7 @@ describe('The administration screen of the settings', () => {
         part('save').click();
 
         cy.get('#sel-trustedProxies-error')
-            .should('have.text', 'The entry “proxy.local” is not an address or a CIDR range.');
+            .should('contain.text', 'This entry is not an address or a range of addresses: proxy.local.');
         cy.focused().should('have.attr', 'id', 'sel-trustedProxies');
         cy.apolloClient();
         readSettings().then(answer => {
@@ -123,18 +125,22 @@ describe('The administration screen of the settings', () => {
         });
     });
 
-    it('asks before it stops the record, and saves nothing when the user keeps the record on', () => {
+    it('asks before it stops the record, and saves nothing when the user goes back', () => {
         openScreenAs(admin);
 
         field('enabled').uncheck();
         part('save').click();
 
-        part('confirm').should('contain.text', 'Stop the record of security events?');
+        part('confirm').should('contain.text', 'Confirm this change');
+        part('confirm-stop').should('contain.text', 'the module records no event');
+        part('save').should('not.be.visible');
         cy.focused().should('have.attr', 'data-sel-role', 'confirm-cancel');
         part('confirm-cancel').click();
 
         part('confirm').should('not.exist');
         part('save').should('be.visible');
+        part('status').should('have.text', 'Nothing is saved. Your changes are still in the form.');
+        cy.focused().should('have.attr', 'data-sel-role', 'save');
         // A save that must not come has nothing to wait for.
         // eslint-disable-next-line cypress/no-unnecessary-waiting
         cy.wait(settleMs);
@@ -152,7 +158,7 @@ describe('The administration screen of the settings', () => {
 
         field('enabled').uncheck();
         part('save').click();
-        part('confirm-stop').click();
+        part('confirm-save').click();
 
         part('status').should('contain.text', 'The settings are saved.');
         field('enabled').should('not.be.checked');
@@ -173,17 +179,52 @@ describe('The administration screen of the settings', () => {
         });
     });
 
-    it('can be used with the keyboard only', () => {
-        const days = (original.retentionDays || 0) + 5;
+    it('asks before a save that lets the module delete log files, and records the save', () => {
+        const megabytes = Math.max(1, Math.floor(original.maxTotalSizeMb / 2));
         openScreenAs(admin);
 
-        field('retentionDays').focus();
-        field('retentionDays').type(`{selectall}${days}{enter}`);
+        field('maxTotalSizeMb').clear();
+        field('maxTotalSizeMb').type(String(megabytes));
+        part('save').click();
+
+        part('confirm-delete').should('contain.text', 'A deleted file cannot be restored.');
+        part('confirm-stop').should('not.exist');
+        part('confirm-save').click();
 
         part('status').should('contain.text', 'The settings are saved.');
+        findEvent(start, {
+            eventType: 'AUDIT_LOG_SETTINGS_SAVED',
+            actor: admin.username,
+            'detail.old.maxTotalSizeMb': String(original.maxTotalSizeMb),
+            'detail.new.maxTotalSizeMb': String(megabytes)
+        });
+    });
+
+    it('can be used with the keyboard only', () => {
+        const size = original.queueSize + 5;
+        openScreenAs(admin);
+
+        field('queueSize').focus();
+        field('queueSize').type(`{selectall}${size}{enter}`);
+
+        part('status').should('contain.text', 'The settings are saved.');
+        // The focus stays in the field where the user pressed Enter.
+        cy.focused().should('have.attr', 'id', 'sel-queueSize');
         cy.apolloClient();
         readSettings().then(answer => {
-            expect(answer.value.retentionDays).to.equal(days);
+            expect(answer.value.queueSize).to.equal(size);
+        });
+    });
+
+    it('shows the whole form in a window of 320 pixels, with no scroll to the side', () => {
+        cy.viewport(320, 640);
+        openScreenAs(admin);
+
+        field('watchedRequests').should('exist');
+        part('save').scrollIntoView();
+        part('save').should('be.visible');
+        cy.get('#sel-title').parent().then(container => {
+            expect(container[0].scrollWidth, 'width of the content').to.be.at.most(container[0].clientWidth);
         });
     });
 

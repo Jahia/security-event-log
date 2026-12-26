@@ -6,14 +6,16 @@ const NAMESPACE = 'sel';
 /** @returns the identifier of the control of a field, which the tests and the labels use */
 export const fieldId = name => `${NAMESPACE}-${name}`;
 
-const describedBy = (name, hasError) => `${fieldId(name)}-hint${hasError ? ` ${fieldId(name)}-error` : ''}`;
+// A screen reader reads the error before the hint, which is longer.
+const describedBy = (name, hasError) => `${hasError ? `${fieldId(name)}-error ` : ''}${fieldId(name)}-hint`;
 
-/** The text of an error, in a region that a screen reader announces when the text changes. */
-const FieldError = ({name, error}) => (
-    <p id={`${fieldId(name)}-error`} className={styles.sel_fieldError} aria-live="polite" aria-atomic="true">
-        {error || ''}
-    </p>
-);
+/**
+ * The text of an error. It is no live region: the form moves the focus to the first field that is
+ * not valid, and a screen reader then reads the error as the description of the field.
+ */
+const FieldError = ({name, error}) => (error ? (
+    <p id={`${fieldId(name)}-error`} className={styles.sel_fieldError}>{error}</p>
+) : null);
 
 /** A check box with its label and its hint. */
 export const CheckboxField = React.forwardRef(({name, label, hint, checked, onChange}, ref) => (
@@ -35,7 +37,7 @@ export const CheckboxField = React.forwardRef(({name, label, hint, checked, onCh
 CheckboxField.displayName = 'CheckboxField';
 
 /** A text field on one line. A number uses it too: inputMode shows the keys of the digits. */
-export const TextField = React.forwardRef(({name, label, hint, value, error, inputMode, onChange}, ref) => (
+export const TextField = React.forwardRef(({name, label, hint, value, error, inputMode, isRequired, onChange}, ref) => (
     <div className={styles.sel_field}>
         <label className={styles.sel_label} htmlFor={fieldId(name)}>{label}</label>
         <p id={`${fieldId(name)}-hint`} className={styles.sel_hint}>{hint}</p>
@@ -48,6 +50,7 @@ export const TextField = React.forwardRef(({name, label, hint, value, error, inp
             autoComplete="off"
             spellCheck="false"
             value={value}
+            aria-required={isRequired ? 'true' : undefined}
             aria-invalid={error ? 'true' : undefined}
             aria-describedby={describedBy(name, Boolean(error))}
             onChange={event => onChange(name, event.target.value)}

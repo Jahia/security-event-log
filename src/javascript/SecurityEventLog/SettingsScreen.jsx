@@ -6,35 +6,39 @@ import {GET_SETTINGS} from './settings.gql';
 import {SettingsForm} from './SettingsForm';
 
 const NAMESPACE = 'security-event-log';
+/** The texts of the screen exist in English only: a screen reader must read them as English. */
+const LANGUAGE = 'en';
 
 /** The administration screen of the module: it loads the stored settings, then shows the form. */
 export const SettingsScreen = () => {
     const {t} = useTranslation(NAMESPACE);
     const {data, loading, refetch} = useQuery(GET_SETTINGS, {fetchPolicy: 'network-only'});
     const settings = data?.securityEventLog?.settings;
+    const isLoading = loading && !settings;
 
     useEffect(() => {
         const previous = document.title;
-        document.title = `${t('label.title')} - Jahia Administration`;
+        document.title = `${t('label.title')} - Jahia`;
         return () => {
             document.title = previous;
         };
     }, [t]);
 
     return (
-        <main className={styles.sel_container}>
-            <h2 className={styles.sel_title}>{t('label.title')}</h2>
+        <section className={styles.sel_container} lang={LANGUAGE} aria-labelledby="sel-title">
+            <h2 id="sel-title" className={styles.sel_title}>{t('label.title')}</h2>
             <p className={styles.sel_description}>{t('label.description')}</p>
-            {loading && !settings && (
-                <p className={styles.sel_loading} role="status">{t('label.loading')}</p>
-            )}
-            {!loading && !settings && (
+            {/* The region is there before its text, so a screen reader announces the text. */}
+            <div role="status" data-sel-role="loading">
+                {isLoading && <p className={styles.sel_loading}>{t('label.loading')}</p>}
+            </div>
+            {!isLoading && !settings && (
                 <div role="alert" className={`${styles.sel_alert} ${styles['sel_alert--error']}`}>
                     {t('status.loadError')}
                 </div>
             )}
             {settings && <SettingsForm settings={settings} onSaved={refetch}/>}
-        </main>
+        </section>
     );
 };
 

@@ -4,6 +4,8 @@ import {
     firstInvalidField,
     isDirty,
     isStopping,
+    permissionAccess,
+    riskyChanges,
     limitsByKey,
     serverErrors,
     splitList,
@@ -144,9 +146,24 @@ describe('serverErrors', () => {
     it('names the entry of a list that the server refuses', () => {
         expect(serverErrors([{key: 'trustedProxies', item: 'proxy.local'}, {key: 'watchedRequests', item: null}]))
             .toEqual({
-                trustedProxies: {message: 'error.trustedProxiesItem', values: {item: 'proxy.local'}},
+                trustedProxies: {message: 'error.trustedProxiesItem', values: {count: 1, items: 'proxy.local'}},
                 watchedRequests: {message: 'error.watchedRequests', values: {}}
             });
+    });
+
+    it('names every entry of a list that the server refuses, in one message', () => {
+        expect(serverErrors([
+            {key: 'trustedProxies', item: 'proxy.local'},
+            {key: 'trustedProxies', item: '10.0.0.0/99'},
+            {key: 'trustedProxies', item: 'proxy.local'}
+        ])).toEqual({
+            trustedProxies: {message: 'error.trustedProxiesItem', values: {count: 2, items: 'proxy.local, 10.0.0.0/99'}}
+        });
+    });
+
+    it('gives the message of the list when one of its errors names no entry', () => {
+        expect(serverErrors([{key: 'watchedRequests', item: 'lower:GET:/x'}, {key: 'watchedRequests', item: null}]))
+            .toEqual({watchedRequests: {message: 'error.watchedRequests', values: {}}});
     });
 
     it('gives the limits for a number that the server refuses', () => {
@@ -175,6 +192,51 @@ describe('isStopping', () => {
         expect(isStopping(loaded, {...loaded, enabled: false})).toBe(true);
         expect(isStopping(loaded, loaded)).toBe(false);
         expect(isStopping({...loaded, enabled: false}, {...loaded, enabled: false})).toBe(false);
+    });
+});
+
+describe('riskyChanges', () => {
+    const loaded = toForm(SETTINGS);
+
+    it('is empty for a change that stops nothing and deletes nothing', () => {
+        expect(riskyChanges(loaded, loaded)).toEqual([]);
+        expect(riskyChanges(loaded, {...loaded, queueSize: '5', maxTotalSizeMb: '4096'})).toEqual([]);
+    });
+
+    it('names a change that turns the record off', () => {
+        expect(riskyChanges(loaded, {...loaded, enabled: false})).toEqual(['stop']);
+    });
+
+    it('names a change that lets the module delete files that it keeps today', () => {
+        // The fixture keeps the files with no limit of age, and 2048 megabytes of them.
+        expect(riskyChanges(loaded, {...loaded, retentionDays: '30'})).toEqual(['delete']);
+        expect(riskyChanges(loaded, {...loaded, maxTotalSizeMb: '100'})).toEqual(['delete']);
+        expect(riskyChanges({...loaded, retentionDays: '90'}, {...loaded, retentionDays: '30'})).toEqual(['delete']);
+        expect(riskyChanges({...loaded, maxTotalSizeMb: '0'}, {...loaded, maxTotalSizeMb: '2048'})).toEqual(['delete']);
+    });
+
+    it('does not name a change that keeps more files', () => {
+        expect(riskyChanges({...loaded, retentionDays: '30'}, {...loaded, retentionDays: '90'})).toEqual([]);
+        expect(riskyChanges({...loaded, retentionDays: '30'}, {...loaded, retentionDays: '0'})).toEqual([]);
+        expect(riskyChanges(loaded, {...loaded, maxTotalSizeMb: ' 0 '})).toEqual([]);
+    });
+
+    it('names both risks in the order of the question', () => {
+        expect(riskyChanges(loaded, {...loaded, enabled: false, retentionDays: '1'})).toEqual(['stop', 'delete']);
+    });
+});
+
+describe('permissionAccess', () => {
+    it('says what the group and the other users can do with a file', () => {
+        expect(permissionAccess('rw-------')).toBe('none');
+        expect(permissionAccess('rw-r-----')).toBe('group');
+        expect(permissionAccess('rw-r--r--')).toBe('all');
+        expect(permissionAccess('rw----r--')).toBe('others');
+    });
+
+    it('says nothing for a text that it does not know', () => {
+        expect(permissionAccess('rwxrwxrwx')).toBeNull();
+        expect(permissionAccess(undefined)).toBeNull();
     });
 });
 

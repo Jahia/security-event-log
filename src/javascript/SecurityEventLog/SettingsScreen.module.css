@@ -11,6 +11,8 @@
     max-width: 880px;
     padding: 24px 32px 48px;
     overflow-y: auto;
+    /* The ratios of this file are on this background, whatever the page of Jahia has. */
+    background-color: #fff;
     color: #1f1f1f; /* 16.5:1 on #fff */
     font-size: 1rem;
     line-height: 1.5;
@@ -22,16 +24,17 @@
     font-weight: 600;
 }
 
+/* A line of 70ch holds 80 characters or fewer: the unit ch is the width of a "0", wider than a mean letter. */
 .sel_description {
-    max-width: 80ch;
+    max-width: 70ch;
     margin: 0 0 24px;
-    color: #3d3d3d; /* 10.7:1 on #fff */
+    color: #3d3d3d; /* 10.9:1 on #fff */
 }
 
 .sel_loading {
     margin: 0;
     padding: 24px 0;
-    color: #3d3d3d; /* 10.7:1 on #fff */
+    color: #3d3d3d; /* 10.9:1 on #fff */
 }
 
 .sel_form {
@@ -67,9 +70,9 @@
 }
 
 .sel_hint {
-    max-width: 80ch;
+    max-width: 70ch;
     margin: 4px 0 8px;
-    color: #3d3d3d; /* 10.7:1 on #fff */
+    color: #3d3d3d; /* 10.9:1 on #fff */
     font-size: 0.875rem;
 }
 
@@ -83,6 +86,7 @@
 }
 
 .sel_checkbox input {
+    flex: none;
     width: 24px;
     height: 24px;
     margin: 0;
@@ -117,7 +121,7 @@
 
 .sel_input[aria-invalid='true'],
 .sel_textarea[aria-invalid='true'] {
-    border-color: #8a0f0f; /* 9.6:1 on #fff */
+    border-color: #8a0f0f; /* 9.7:1 on #fff */
     border-width: 2px;
 }
 
@@ -131,15 +135,18 @@
 
 /* The mark before the text says "error" without the colour (1.4.1). */
 .sel_fieldError {
-    min-height: 0;
+    max-width: 70ch;
     margin: 6px 0 0;
-    color: #8a0f0f; /* 9.6:1 on #fff */
+    color: #8a0f0f; /* 9.7:1 on #fff */
     font-size: 0.875rem;
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
-.sel_fieldError:not(:empty)::before {
+/* The second declaration gives the mark an empty text for a screen reader, where the browser knows it. */
+.sel_fieldError::before {
     content: '\26A0\00A0';
+    content: '\26A0\00A0' / '';
 }
 
 .sel_facts {
@@ -155,46 +162,60 @@
 
 .sel_facts dd {
     margin: 0;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     overflow-wrap: anywhere;
 }
 
-/* Each kind of message has its own left border and its own colours, so the colour is not the only sign. */
+.sel_facts dd [data-sel-role='file-permissions'],
+.sel_facts dd[data-sel-role='log-file'] {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sel_factNote {
+    display: block;
+}
+
+/* The text of each message says what it is: the colours of its kind add nothing that the text lacks. */
 .sel_alert {
-    max-width: 80ch;
-    margin-bottom: 16px;
+    max-width: 70ch;
+    margin: 0 0 16px;
     padding: 12px 16px;
     border: 1px solid transparent;
     border-left-width: 6px;
     border-radius: 4px;
 }
 
+/* The space between two paragraphs is 1.5 times the height of a line. */
 .sel_alert p {
-    margin: 0 0 8px;
+    margin: 0 0 2.25em;
+}
+
+.sel_alert p:last-child,
+.sel_alert .sel_confirmTitle {
+    margin-bottom: 1em;
 }
 
 .sel_alert--success {
     border-color: #1b5e20;
     background-color: #e8f5e9;
-    color: #0d3d12; /* 11.3:1 on #e8f5e9 */
+    color: #0d3d12; /* 11:1 on #e8f5e9 */
 }
 
 .sel_alert--info {
     border-color: #1a2327;
     background-color: #eceff1;
-    color: #1a2327; /* 13.9:1 on #eceff1 */
+    color: #1a2327; /* 13.8:1 on #eceff1 */
 }
 
 .sel_alert--warning {
     border-color: #8a4b00;
     background-color: #fff3e0;
-    color: #4a2500; /* 11.6:1 on #fff3e0 */
+    color: #4a2500; /* 12.3:1 on #fff3e0 */
 }
 
 .sel_alert--error {
     border-color: #8a0f0f;
     background-color: #fdecea;
-    color: #5f0a0a; /* 11.4:1 on #fdecea */
+    color: #5f0a0a; /* 12:1 on #fdecea */
 }
 
 .sel_confirmTitle {
@@ -211,6 +232,10 @@
     gap: 12px;
 }
 
+.sel_actions[hidden] {
+    display: none;
+}
+
 /* A button of 44 px or more. The default one: #1f1f1f on #fff, 16.5:1, with a border at 7:1. */
 .sel_button {
     min-width: 44px;
@@ -225,7 +250,7 @@
     cursor: pointer;
 }
 
-.sel_button:hover:not(:disabled) {
+.sel_button:hover:not([aria-disabled='true']) {
     background-color: #eceff1; /* #1f1f1f on #eceff1: 14.3:1 */
 }
 
@@ -235,7 +260,7 @@
     color: #fff; /* 7.7:1 on #00539b */
 }
 
-.sel_button--primary:hover:not(:disabled) {
+.sel_button--primary:hover:not([aria-disabled='true']) {
     border-color: #003d73;
     background-color: #003d73; /* #fff on #003d73: 11:1 */
 }
@@ -243,16 +268,19 @@
 .sel_button--danger {
     border-color: #8a0f0f;
     background-color: #8a0f0f;
-    color: #fff; /* 9.6:1 on #8a0f0f */
+    color: #fff; /* 9.7:1 on #8a0f0f */
 }
 
-.sel_button--danger:hover:not(:disabled) {
+.sel_button--danger:hover:not([aria-disabled='true']) {
     border-color: #5f0a0a;
-    background-color: #5f0a0a; /* #fff on #5f0a0a: 13.6:1 */
+    background-color: #5f0a0a; /* #fff on #5f0a0a: 13.7:1 */
 }
 
-/* A button that cannot be used keeps a text at 7:1: #595959 on #fff. The dashed border is the second sign. */
-.sel_button:disabled {
+/*
+ * A button that does nothing now stays in the page and keeps the focus, so a keyboard user does not
+ * lose their place. Its text stays at 7:1: #595959 on #fff. The dashed border is the second sign.
+ */
+.sel_button[aria-disabled='true'] {
     border-style: dashed;
     border-color: #595959;
     background-color: #fff;
@@ -263,6 +291,25 @@
 .sel_button:focus-visible {
     outline: 3px solid #00539b; /* 7.7:1 on #fff */
     outline-offset: 3px;
+}
+
+/* A narrow window, or a zoom of 400 %: one column, and less space around the text (1.4.10). */
+@media (max-width: 640px) {
+    .sel_container {
+        padding: 16px 8px 32px;
+    }
+
+    .sel_section {
+        padding: 12px;
+    }
+
+    .sel_facts {
+        grid-template-columns: 1fr;
+    }
+
+    .sel_facts dd {
+        margin-bottom: 8px;
+    }
 }
 
 @media (forced-colors: active) {

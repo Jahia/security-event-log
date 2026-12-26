@@ -16,6 +16,8 @@ const show = mocks => render(
 );
 
 const field = name => document.getElementById(`sel-${name}`);
+const errorOf = name => document.getElementById(`sel-${name}-error`);
+const isOff = button => button.getAttribute('aria-disabled') === 'true';
 const role = name => document.querySelector(`[data-sel-role="${name}"]`);
 const loaded = () => screen.findByLabelText('Record the security events');
 const type = async (user, name, text) => {
@@ -52,6 +54,7 @@ describe('the settings screen', () => {
 
         expect(role('log-file').textContent).toBe('/var/log/jahia/security-events.log');
         expect(role('file-permissions').textContent).toBe('rw-------');
+        expect(role('file-access').textContent).toBe('Only the system account of Jahia can read the files.');
         expect(field('directory')).toBeNull();
         expect(field('fileName')).toBeNull();
         expect(field('filePermissions')).toBeNull();
@@ -65,10 +68,12 @@ describe('the settings screen', () => {
     });
 
     it('names the keys whose stored value is not valid', async () => {
-        show([loadMock({...SETTINGS, invalidKeys: ['queueSize', 'trustedProxies']})]);
+        show([loadMock({...SETTINGS, invalidKeys: ['queueSize', 'fileName']})]);
         await loaded();
 
-        expect(screen.getByText(/not valid for: queueSize, trustedProxies\./)).toBeTruthy();
+        // A key that has a field takes the label of the field, and keeps its name in the file.
+        expect(role('invalid-keys').textContent)
+            .toContain('not valid for: Events that can wait for the disk (queueSize), fileName.');
     });
 
     it('gives each field a label, a hint and the limits of its number', async () => {
@@ -79,8 +84,12 @@ describe('the settings screen', () => {
         expect(queue.id).toBe('sel-queueSize');
         expect(document.getElementById(queue.getAttribute('aria-describedby')).textContent)
             .toContain('From 1 to 1000000.');
+        expect(queue.getAttribute('aria-required')).toBe('true');
+        expect(field('clientIpHeader').getAttribute('aria-required')).toBeNull();
         expect(screen.getAllByRole('heading', {level: 3}).map(heading => heading.textContent))
-            .toEqual(['Record', 'Log files', 'Client address', 'Recorded requests']);
+            .toEqual(['What the module records', 'Log files', 'Client address', 'Recorded requests']);
+        // The texts are in English only, whatever the language of the page.
+        expect(screen.getByRole('region', {name: 'Security event log'}).getAttribute('lang')).toBe('en');
     });
 
     it('sets the title of the page, and gives the old one back when it leaves', async () => {
@@ -88,7 +97,7 @@ describe('the settings screen', () => {
         const view = show([loadMock()]);
         await loaded();
 
-        expect(document.title).toBe('Security event log - Jahia Administration');
+        expect(document.title).toBe('Security event log - Jahia');
         view.unmount();
         expect(document.title).toBe('Before');
     });
@@ -120,6 +129,8 @@ describe('a save', () => {
         await type(user, 'clientIpHeader', 'X-Forwarded-For');
         await type(user, 'trustedProxies', '10.0.0.0/8, ::1');
         await user.click(role('save'));
+        // The stored settings keep the files with no limit of age: 90 days can delete some.
+        await user.click(role('confirm-save'));
 
         expect((await screen.findByText('The settings are saved.')).closest('[role="status"]')).toBeTruthy();
         expect(save.calls).toBe(1);
@@ -146,13 +157,17 @@ describe('a save', () => {
         await type(user, 'queueSize', 'many');
         await user.click(role('save'));
 
-        expect(await screen.findByText('Some values are not valid. The settings are not saved.')).toBeTruthy();
+        expect(await screen.findByText('2 values are not valid. The settings are not saved.')).toBeTruthy();
         expect(field('maxFileSizeMb').getAttribute('aria-invalid')).toBe('true');
-        expect(document.getElementById('sel-maxFileSizeMb-error').textContent).toBe('Type a whole number from 1 to 10240.');
-        expect(field('maxFileSizeMb').getAttribute('aria-describedby')).toContain('sel-maxFileSizeMb-error');
-        expect(document.getElementById('sel-queueSize-error').textContent).toBe('Type a whole number from 1 to 1000000.');
+        expect(errorOf('maxFileSizeMb').textContent).toBe('Type a whole number from 1 to 10240.');
+        // The error comes first in the description: a screen reader reads it before the long hint.
+        expect(field('maxFileSizeMb').getAttribute('aria-describedby')).toBe('sel-maxFileSizeMb-error sel-maxFileSizeMb-hint');
+        expect(errorOf('queueSize').textContent).toBe('Type a whole number from 1 to 1000000.');
         expect(document.activeElement).toBe(field('maxFileSizeMb'));
         expect(field('retentionDays').getAttribute('aria-invalid')).toBeNull();
+        expect(errorOf('retentionDays')).toBeNull();
+        // The field with the focus reads its error, so the error is no live region of its own.
+        expect(errorOf('maxFileSizeMb').getAttribute('aria-live')).toBeNull();
     });
 
     it('refuses a header name that is not valid', async () => {
@@ -163,27 +178,34 @@ describe('a save', () => {
         await type(user, 'clientIpHeader', 'X Forwarded');
         await user.click(role('save'));
 
-        expect(document.getElementById('sel-clientIpHeader-error').textContent).toContain('Type a header name');
+        expect(errorOf('clientIpHeader').textContent).toContain('Type a header name');
         expect(document.activeElement).toBe(field('clientIpHeader'));
+        expect(within(role('status')).getByText('1 value is not valid. The settings are not saved.')).toBeTruthy();
     });
 
     it('shows the entry that the server refuses, and gives it the focus', async () => {
         const user = userEvent.setup();
-        const variables = {...VARIABLES, trustedProxies: ['proxy.local'], watchedRequests: ['lower:GET:/x']};
+        const variables = {...VARIABLES, trustedProxies: ['proxy.local', '10.0.0.0/99'], watchedRequests: ['lower:GET:/x']};
         show([loadMock(), saveMock(variables, {
             saved: false,
-            errors: [settingsError('trustedProxies', 'proxy.local'), settingsError('watchedRequests', 'lower:GET:/x')]
+            errors: [
+                settingsError('trustedProxies', 'proxy.local'),
+                settingsError('trustedProxies', '10.0.0.0/99'),
+                settingsError('watchedRequests', 'lower:GET:/x')
+            ]
         })]);
         await loaded();
 
-        await type(user, 'trustedProxies', 'proxy.local');
+        await type(user, 'trustedProxies', 'proxy.local, 10.0.0.0/99');
         await type(user, 'watchedRequests', 'lower:GET:/x');
         await user.click(role('save'));
 
-        expect(await screen.findByText('The entry “proxy.local” is not an address or a CIDR range.')).toBeTruthy();
-        expect(document.getElementById('sel-watchedRequests-error').textContent).toContain('The rule “lower:GET:/x” is not written');
-        expect(document.activeElement).toBe(field('trustedProxies'));
-        expect(within(role('status')).getByText('Some values are not valid. The settings are not saved.')).toBeTruthy();
+        await waitFor(() => expect(errorOf('trustedProxies')).not.toBeNull());
+        expect(errorOf('trustedProxies').textContent)
+            .toContain('These 2 entries are not an address or a range of addresses: proxy.local, 10.0.0.0/99.');
+        expect(errorOf('watchedRequests').textContent).toContain('This rule is not written NAME:METHOD:/path: lower:GET:/x.');
+        await waitFor(() => expect(document.activeElement).toBe(field('trustedProxies')));
+        expect(within(role('status')).getByText('2 values are not valid. The settings are not saved.')).toBeTruthy();
     });
 
     it('removes the message of an error when the user saves a valid value', async () => {
@@ -193,14 +215,17 @@ describe('a save', () => {
 
         await type(user, 'queueSize', '0');
         await user.click(role('save'));
-        expect(document.getElementById('sel-queueSize-error').textContent).not.toBe('');
+        expect(errorOf('queueSize')).not.toBeNull();
 
+        // The error goes away as soon as the user changes the value.
         await type(user, 'queueSize', '5');
         expect(role('status').textContent).toBe('');
+        expect(errorOf('queueSize')).toBeNull();
+        expect(field('queueSize').getAttribute('aria-invalid')).toBeNull();
         await user.click(role('save'));
 
         expect(await screen.findByText('The settings are saved.')).toBeTruthy();
-        expect(document.getElementById('sel-queueSize-error').textContent).toBe('');
+        expect(errorOf('queueSize')).toBeNull();
     });
 
     it('says that the settings are saved also when it cannot load them again', async () => {
@@ -240,21 +265,61 @@ describe('a save', () => {
         const user = userEvent.setup();
         show([loadMock()]);
         await loaded();
-        expect(role('reset').disabled).toBe(true);
+        expect(isOff(role('reset'))).toBe(true);
 
         await type(user, 'queueSize', '0');
         await user.click(role('save'));
+        expect(isOff(role('reset'))).toBe(false);
         await user.click(role('reset'));
 
         expect(field('queueSize').value).toBe('10000');
-        expect(document.getElementById('sel-queueSize-error').textContent).toBe('');
-        expect(role('status').textContent).toBe('');
-        expect(role('reset').disabled).toBe(true);
+        expect(errorOf('queueSize')).toBeNull();
+        expect(role('status').textContent).toBe('Your changes are undone. The form shows the saved settings.');
+        // The button does nothing now, and it keeps the focus: the user does not lose their place.
+        expect(isOff(role('reset'))).toBe(true);
+        expect(role('reset').disabled).toBe(false);
+        expect(document.activeElement).toBe(role('reset'));
+        await user.click(role('reset'));
+        expect(field('queueSize').value).toBe('10000');
+    });
+
+    it('announces again a message that is the same as the one before', async () => {
+        const user = userEvent.setup();
+        show([loadMock()]);
+        await loaded();
+
+        await type(user, 'queueSize', '0');
+        await user.click(role('save'));
+        const first = role('status').firstElementChild;
+        await user.click(role('save'));
+
+        // A screen reader announces a change of the region: the same text comes in a new element.
+        expect(role('status').textContent).toBe('1 value is not valid. The settings are not saved.');
+        expect(role('status').firstElementChild).not.toBe(first);
+    });
+
+    it('says that it saves, and keeps the focus on the save button', async () => {
+        const user = userEvent.setup();
+        const save = saveMock(VARIABLES, {changedKeys: []});
+        save.delay = 50;
+        show([loadMock(), save, loadMock()]);
+        await loaded();
+
+        await user.click(role('save'));
+
+        expect(role('status').textContent).toBe('The settings are being saved.');
+        expect(isOff(role('save'))).toBe(true);
+        expect(document.activeElement).toBe(role('save'));
+        // A second click while the first save runs sends nothing.
+        await user.click(role('save'));
+        expect(await screen.findByText('The settings already hold these values. Nothing changed.')).toBeTruthy();
+        expect(save.calls).toBe(1);
+        expect(isOff(role('save'))).toBe(false);
     });
 });
 
-describe('a change that stops the record', () => {
-    it('asks the user before it saves, and saves nothing when the user keeps the record on', async () => {
+describe('a change that stops the record or deletes files', () => {
+    it('asks the user before it saves, and saves nothing when the user goes back', async () => {
         const user = userEvent.setup();
         const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
         show([loadMock(), save]);
@@ -264,19 +329,26 @@ describe('a change that stops the record', () => {
         await user.click(role('save'));
 
         const question = role('confirm');
-        expect(within(question).getByText('Stop the record of security events?')).toBeTruthy();
+        expect(within(question).getByText('Confirm this change')).toBeTruthy();
+        expect(role('confirm-stop').textContent).toContain('the module records no event');
+        expect(role('confirm-delete')).toBeNull();
         expect(question.getAttribute('role')).toBe('group');
         expect(document.activeElement).toBe(role('confirm-cancel'));
-        expect(role('save')).toBeNull();
+        // The button with the focus reads the question and its reason.
+        expect(role('confirm-cancel').getAttribute('aria-describedby')).toBe('sel-confirm-title sel-confirm-text');
+        expect(role('save').closest('[hidden]')).not.toBeNull();
 
         await user.click(role('confirm-cancel'));
 
         expect(role('confirm')).toBeNull();
         expect(save.calls).toBe(0);
         expect(field('enabled').checked).toBe(false);
+        expect(role('status').textContent).toBe('Nothing is saved. Your changes are still in the form.');
+        expect(role('save').closest('[hidden]')).toBeNull();
+        expect(document.activeElement).toBe(role('save'));
     });
 
-    it('saves when the user confirms', async () => {
+    it('saves when the user confirms, and gives the focus to the save button', async () => {
         const user = userEvent.setup();
         const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
         show([loadMock(), save, loadMock({...SETTINGS, enabled: false})]);
@@ -284,11 +356,46 @@ describe('a change that stops the record', () => {
 
         await user.click(field('enabled'));
         await user.click(role('save'));
-        await user.click(role('confirm-stop'));
+        await user.click(role('confirm-save'));
 
         expect(await screen.findByText('The settings are saved.')).toBeTruthy();
         expect(save.calls).toBe(1);
         expect(role('confirm')).toBeNull();
+        expect(document.activeElement).toBe(role('save'));
+    });
+
+    it('asks before a save that lets the module delete log files', async () => {
+        const user = userEvent.setup();
+        const save = saveMock({...VARIABLES, retentionDays: 9}, {changedKeys: ['retentionDays']});
+        show([loadMock(), save, loadMock({...SETTINGS, retentionDays: 9})]);
+        await loaded();
+
+        await type(user, 'retentionDays', '9');
+        await user.click(role('save'));
+
+        expect(role('confirm-delete').textContent).toContain('A deleted file cannot be restored.');
+        expect(role('confirm-stop')).toBeNull();
+        expect(save.calls).toBe(0);
+
+        await user.click(role('confirm-save'));
+
+        expect(await screen.findByText('The settings are saved.')).toBeTruthy();
+        expect(save.calls).toBe(1);
+    });
+
+    it('sends nothing when the user presses Enter in a field while the question is open', async () => {
+        const user = userEvent.setup();
+        const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
+        show([loadMock(), save]);
+        await loaded();
+
+        await user.click(field('enabled'));
+        await user.click(role('save'));
+        field('retentionDays').focus();
+        await user.keyboard('{Enter}');
+
+        expect(role('confirm')).not.toBeNull();
+        expect(save.calls).toBe(0);
     });
 
     it('asks nothing when the record is already off', async () => {
@@ -316,6 +423,6 @@ describe('a change that stops the record', () => {
         await user.click(field('enabled'));
 
         expect(role('confirm')).toBeNull();
-        expect(role('save')).not.toBeNull();
+        expect(role('save').closest('[hidden]')).toBeNull();
     });
 });
