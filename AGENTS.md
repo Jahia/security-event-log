@@ -50,7 +50,11 @@ Other files:
   tests and the style of the screen.
 - `src/test/java/` holds the unit tests (JUnit 4 and Mockito).
 - `tests/` holds the Cypress suite, which runs in Docker. See `tests/README.md`.
-- `tests/lab/` holds a second scenario for a lab of the Cortex harness.
+- `tests/lab/` holds two scenarios for a lab of the Cortex harness. `cluster-run.sh` checks the
+  settings on a cluster of two nodes.
+- `tests/screen-reader/` holds a test that reads the administration screen with the Orca screen
+  reader, in a container. Run it after a change of the screen: a test of the DOM does not show what
+  a screen reader says.
 - `.github/` holds the Dependabot configuration and the workflow that runs on `main`.
 
 ## Build and test

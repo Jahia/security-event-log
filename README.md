@@ -702,7 +702,16 @@ that the module could not link to an HTTP request: examine it.
   `system` when the change did not occur in a request.
 - **Workspace.** The module observes the `default` workspace of the JCR repository.
 - **Cluster.** A Jahia node records the changes that it made itself. The node does not record a
-  change that another node made, because the other node records that change in its own file.
+  change that another node made, because the other node records that change in its own file. Each
+  node writes its own file, so a collector must read the file of each node. Jahia copies a save of
+  the settings to the other nodes, in about one second on the test cluster. Only the node that
+  served the save records `AUDIT_LOG_SETTINGS_SAVED`, with the user. Each other node records
+  `AUDIT_LOG_SETTINGS_CHANGED` and `OSGI_CONFIG_UPDATED`, with no user.
+- **Replacement of the module.** A request that stops or replaces the module is not recorded as a
+  watched request. An example is a call to the provisioning API that installs a new version of the
+  module. The old version cannot write the line, because its log is already closed. The file then
+  contains `AUDIT_LOG_STOPPED` and `AUDIT_LOG_STARTED` events, which name no user. The log of Jahia
+  contains a warning with the method and the path of the request.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
@@ -712,15 +721,14 @@ that the module could not link to an HTTP request: examine it.
 - **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
   request that Jahia authenticates at that moment can run one authentication valve twice.
 - **Administration screen.** The module does not start on a server whose `app-shell` is older than
-  4.1.0, and it then records no event. No test covers a save of the settings in a cluster: the
-  tests ran on a standalone node. The events that wait while the log is off are lost if the module
-  or Jahia stops before the log is on again.
+  4.1.0, and it then records no event. The events that wait while the log is off are lost if the
+  module or Jahia stops before the log is on again.
 - **Other tools.** The default rules watch the provisioning API and the Groovy console. The other
   pages of the Jahia tools are recorded only if you add a rule for them to `watchedRequests`.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 322 tests, and JaCoCo reports a
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 323 tests, and JaCoCo reports a
 line coverage of 96.6 %. The same command runs the 67 tests of the administration screen with
 Vitest, which reports a line coverage of 99.6 %.
 
@@ -734,10 +742,42 @@ users, changes their rights, calls the administration endpoints and removes the 
 `verify.py` then checks that the log contains 32 expected events. It also checks that no line
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
-The Cypress suite passed on Jahia 8.2.3.12 with `app-shell` 4.1.0, on a standalone node. The lab
-scenario passed on an earlier build of 1.0.0, and nobody ran it on a later version. No test covers
-a cluster, a single sign-on login, or the rotation of the file on a real server. No test uses the
-screen with a screen reader, or with `app-shell` 5. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
+The same folder contains a scenario for a cluster. The script `tests/lab/cluster-run.sh` needs a
+Cortex lab of the configuration `jahia/cluster`. The script `cluster_check.py` then makes 36 checks
+on two nodes and on the load balancer:
+
+- Each node gives the same settings and serves the files of the screen.
+- A save on one node reaches the other node, and the configuration file of each node has the value.
+- Only the node that served the save records `AUDIT_LOG_SETTINGS_SAVED`.
+- When a save on one node turns the log off, the other node stops its records of failed logins.
+  The other node records them again when a save turns the log on.
+
+The folder `tests/screen-reader` contains a test with a screen reader. The script `run.sh` starts
+a container with a virtual display, the Orca screen reader and Chromium. A scenario then uses the
+screen with the keyboard only:
+
+- It reads the headings and the facts about the files.
+- It goes through the nine fields and the two buttons.
+- It types a value that is not valid, then a value that needs a confirmation.
+- It gives each of the two answers to the question, and saves a change.
+
+The scenario reads each phrase that Orca speaks, and makes 19 checks on these phrases. For each
+field, Orca must say the label, the role, the state and the help text. Orca must also say the
+error of a field, each status message, and the question with its two answers.
+
+The Cypress suite passed on Jahia 8.2.3.12 with `app-shell` 4.1.0, on a standalone node. The
+cluster scenario passed on the same versions, with one processing node, one browsing node and a
+load balancer. The screen reader test passed on that cluster, with Orca 43.1 and Chromium 156. The
+first lab scenario passed on an earlier build of 1.0.0, and nobody ran it on a later version.
+
+The screen reader test has limits. It uses one screen reader and one browser, on Linux: nobody
+tested the screen with NVDA, JAWS or VoiceOver. The test reads the phrases in the debug file of
+Orca, so nobody listened to the speech, and the braille output is off. The loading message stays on
+the screen for less than one second, and Orca does not say it on each run.
+
+No test covers a single sign-on login, or the rotation of the file on a real server. No test uses
+the screen with `app-shell` 5. Only unit tests cover a change of the external permissions of a
+role: no test changes them on a running Jahia.
 
 ## Security and license
 

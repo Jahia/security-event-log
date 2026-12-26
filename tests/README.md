@@ -4,8 +4,10 @@ The Cypress specs of this folder run against a Jahia server that has the module.
 `@jahia/cypress` harness, as the other Jahia modules do. Docker runs Jahia, and Docker or your local
 Node.js runs Cypress.
 
-The folder `lab/` is a second, older check. It is a shell scenario for a lab of the Cortex harness,
-and the Cypress specs do not use it.
+The folder `lab/` contains two scenarios for a lab of the Cortex harness, and the Cypress specs do
+not use them. The first one is an older check of the events. The second one checks the settings on
+a cluster: see [A cluster](#a-cluster). The folder `screen-reader/` contains a test with a screen
+reader: see [A screen reader](#a-screen-reader).
 
 ## What the specs check
 
@@ -156,11 +158,72 @@ To run the specs against a Jahia server that is already running, set `JAHIA_URL`
 
 ## Limits
 
-- The specs use one Jahia node. No spec covers a cluster.
+- The specs use one Jahia node. The scenario of [A cluster](#a-cluster) covers two nodes.
 - The specs use the default configuration of the module. No spec covers file rotation, the size
   limit, `clientIpHeader` or `trustedProxies`. The unit tests cover them.
 - The specs leave nothing on the server but log lines. They delete the users, the group and the
   configuration that they create. The two specs of the settings save the first settings again
   before each test and at their end.
-- No spec covers the screen with a screen reader, or in another language of the Jahia interface.
+- No spec covers the screen in another language of the Jahia interface. The test of
+  [A screen reader](#a-screen-reader) reads the screen with Orca.
 - The spec `04-platformEvents.cy.ts` stops and starts the module `tags`.
+
+## A cluster
+
+The scenario of `lab/cluster-run.sh` checks the settings on a Jahia cluster. It needs the Cortex
+harness, which gives the commands `cortex-lab` and `jahia-provisioning`. Run the commands of this
+block from the folder of the module, after `mvn clean install`:
+
+```bash
+sh tests/lab/prepare.sh
+cortex-lab up --name sel-cluster --conf jahia/cluster \
+    --set JAHIA_PROVISIONING_DIR="$PWD/.lab" --set JAHIA_MEM_LIMIT=6g
+cortex-lab info --name sel-cluster
+sh tests/lab/cluster-run.sh sel-cluster <processing URL> <browsing URL> <load balancer URL>
+```
+
+- `prepare.sh` writes the folder `.lab/`, which Git ignores. The folder contains the module, the
+  manifests and a new random secret for the test user. Do not run `prepare.sh` again while the lab
+  has the test user. The secret of the folder would then differ from the secret of the user.
+- `JAHIA_MEM_LIMIT=6g` is necessary: with the default of 4 GB, the system stopped the processing
+  node of the test cluster during its first start.
+- `cortex-lab info` gives the three URLs.
+- `cluster-run.sh` installs `app-shell` 4.1.0 and the module, and creates the user `siemcluster`
+  with the role `security-event-log-administrator`. It runs `cluster_check.py`, then removes the
+  user. The check saves the first settings again at its end.
+
+The check calls the GraphQL API with a `Basic` credential. Jahia accepts such a call only when
+its `Origin` header is equal to the URL of the node, so the check sends this header.
+
+## A screen reader
+
+The test of `screen-reader/run.sh` reads the administration screen with the Orca screen reader. It
+needs Docker, and a Jahia on your machine that has the module and the user `siemcluster`. The
+manifest `.lab/cluster-setup.yaml` of [A cluster](#a-cluster) creates this user.
+
+```bash
+sh tests/screen-reader/run.sh <URL of a Jahia node>
+```
+
+The script builds an image with Xvfb, Orca, Chromium and `xdotool`, and starts one container.
+Nothing opens on your desktop, and the sound goes to a device that throws it away. In the
+container, `session.sh` starts the display, the accessibility bus, Orca and Chromium. Then
+`scenario.py` signs the user in and sends each key with `xdotool`, as a keyboard does. Orca writes
+each phrase that it speaks to its debug file, and the scenario reads the phrases there.
+
+The folder `screen-reader/out/`, which Git ignores, receives four files:
+
+| File | Content |
+|---|---|
+| `transcript.txt` | Each phrase that Orca spoke, in order. |
+| `transcript.json` | The same phrases, for each step of the scenario. |
+| `orca-debug.log` | The debug file of Orca. |
+| `final.png` | A picture of the display at the end. |
+
+The script exits with 1 when a check fails. The scenario needs the value 0 in the field of the
+days, and it saves the first settings again at its end. It also signs the user out, because the
+license of a lab limits the number of open sessions.
+
+Orca does not start in a container without two settings, which `session.sh` contains. The option
+`--disable braille` is necessary, because Orca waits for a braille service until its own timer
+stops it. The speech service needs a sound device, so `audio.sh` declares a null device.
