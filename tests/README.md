@@ -113,7 +113,7 @@ Run `ci.build.sh` again after each change of the module or of this folder. If yo
 has the old files.
 
 `ci.startup.sh` also starts when `ci.build.sh` failed. It then runs the image of an earlier build,
-with the old specs and the old module, and a green result says nothing about your change. In the
+with the old specs and the old module. A green result then says nothing about your change. In the
 output of the run, check the line `Specs: 7 found` and the name of the JAR in the line
 `Submitting module from`.
 
