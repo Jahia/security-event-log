@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The permission to read and change the settings of the module. It is a top-level permission, so
+    no role of Jahia holds it through a parent permission: only the role of roles.xml grants it.
+-->
+<permissions xmlns:jcr="http://www.jcp.org/jcr/1.0">
+    <securityEventLogAdmin jcr:primaryType="jnt:permission"/>
+</permissions>

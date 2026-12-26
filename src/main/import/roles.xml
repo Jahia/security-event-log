@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    A server role for the person who configures the security event log. administrationAccess opens
+    the administration of Jahia, where the screen of the module is. securityEventLogAdmin opens the
+    screen and its GraphQL fields.
+-->
+<roles jcr:primaryType="jnt:roles"
+       xmlns:jcr="http://www.jcp.org/jcr/1.0"
+       xmlns:j="http://www.jahia.org/jahia/1.0"
+       xmlns:jnt="http://www.jahia.org/jahia/nt/1.0">
+
+    <security-event-log-administrator jcr:primaryType="jnt:role"
+                                      j:nodeTypes="rep:root"
+                                      j:roleGroup="server-role"
+                                      j:permissionNames="administrationAccess securityEventLogAdmin"
+                                      j:privilegedAccess="true">
+        <j:translation_en jcr:primaryType="jnt:translation"
+                          jcr:language="en"
+                          jcr:title="Security Event Log administrator"
+                          jcr:description="Reads and changes the settings of the security event log, without the other rights of a server administrator"/>
+    </security-event-log-administrator>
+</roles>

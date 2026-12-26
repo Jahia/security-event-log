@@ -29,6 +29,9 @@
 
     <properties>
         <jahia-module-type>system</jahia-module-type>
+        <jahia-deploy-on-site>system</jahia-deploy-on-site>
+        <!-- The administration screen is built with Vite: app-shell 3 cannot load it. -->
+        <jahia-depends>default,graphql-dxm-provider,serverSettings,app-shell=4.1.0</jahia-depends>
         <!-- The parent writes the folder of the build machine in the header Jahia-Source-Folders: the manifest must not ship it. -->
         <jahia.modules.bundle.removeheaders>Jahia-Source-Folders</jahia.modules.bundle.removeheaders>
         <maven.compiler.source>11</maven.compiler.source>
@@ -63,6 +66,26 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- The GraphQL API of the administration screen. Jahia provides these libraries. -->
+        <dependency>
+            <groupId>com.graphql-java</groupId>
+            <artifactId>graphql-java</artifactId>
+            <version>${graphql-java.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.graphql-java</groupId>
+            <artifactId>graphql-java-annotations</artifactId>
+            <version>${graphql-java-annotations.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jahia.modules</groupId>
+            <artifactId>graphql-dxm-provider</artifactId>
+            <version>3.4.0</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- Test -->
         <dependency>
             <groupId>junit</groupId>
@@ -88,6 +111,16 @@
                 <configuration>
                     <instructions>
                         <_dsannotations>*</_dsannotations>
+                        <!-- The GraphQL ranges are wider than the ones that the build computes, so that an
+                             upgrade of Jahia does not stop the module, and the log with it. The detected
+                             imports of the parent stay in the list. -->
+                        <Import-Package>
+                            graphql.annotations.annotationTypes;version="[21.1,99)",
+                            org.jahia.modules.graphql.provider.dxm;version="[3.0,4)",
+                            org.jahia.modules.graphql.provider.dxm.security;version="[3.0,4)",
+                            ${jahia.plugin.projectPackageImport},
+                            *
+                        </Import-Package>
                     </instructions>
                 </configuration>
             </plugin>
