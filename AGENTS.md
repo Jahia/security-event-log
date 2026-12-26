@@ -140,8 +140,8 @@ format that the test image cannot read.
 - A save of the settings is recorded before the write, with the user, the old values and the new
   values.
 - The API accepts less than the configuration file. Felix replaces `${...}` in the file by a system
-  property or an environment variable, so a text that the API stores never holds `$`, `{`, `}` or a
-  backslash. `SettingsUpdate` holds the format of each value.
+  property or an environment variable. A text that the API stores therefore never holds `$`, `{`,
+  `}` or a backslash. `SettingsUpdate` holds the format of each value.
 - A list that the API stores fits whole in one line of the log. The limits of `SettingsUpdate` are
   the ones of `FieldCleaner`, and a test compares them.
 - The screen sends only the values that the user changed, and the keys whose stored value is not
