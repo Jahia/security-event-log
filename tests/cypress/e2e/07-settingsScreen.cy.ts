@@ -266,13 +266,12 @@ describe('The administration screen of the settings', () => {
         cy.login(viewer.username, viewer.password);
         cy.visit('/jahia/administration');
 
-        // The administration of Jahia is there, so the absence of the entry is not an empty page.
-        cy.contains('Administration', loadTimeout).should('be.visible');
-        cy.get(menuEntry, loadTimeout).should('exist');
+        // The menu of the administration is there, so the absence of the entry is not an empty page.
+        cy.contains(menuEntry, 'Configuration', loadTimeout).should('be.visible');
         cy.contains(menuEntry, 'Security event log').should('not.exist');
 
         cy.visit(SCREEN_URL, {failOnStatusCode: false});
-        cy.contains('Administration', loadTimeout).should('be.visible');
+        cy.contains(menuEntry, 'Configuration', loadTimeout).should('be.visible');
         // eslint-disable-next-line cypress/no-unnecessary-waiting
         cy.wait(settleMs);
         cy.get('#sel-enabled').should('not.exist');

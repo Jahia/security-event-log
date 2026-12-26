@@ -9,8 +9,13 @@
     box-sizing: border-box;
     width: 100%;
     max-width: 880px;
-    padding: 24px 32px 48px;
+    /* The side padding follows the width that Jahia leaves: 8 px in a narrow column, 32 px in a wide one. */
+    padding: 24px clamp(8px, 4%, 32px) 48px;
     overflow-y: auto;
+    /* A long name, such as the one of a file or of a rule, breaks and does not widen the page (1.4.10). */
+    overflow-wrap: anywhere;
+    /* The rules for a narrow screen follow the width of this element, not the one of the window. */
+    container-type: inline-size;
     /* The ratios of this file are on this background, whatever the page of Jahia has. */
     background-color: #fff;
     color: #1f1f1f; /* 16.5:1 on #fff */
@@ -294,11 +299,8 @@
 }
 
 /* A narrow window, or a zoom of 400 %: one column, and less space around the text (1.4.10). */
-@media (max-width: 640px) {
-    .sel_container {
-        padding: 16px 8px 32px;
-    }
-
+/* The menus of Jahia keep their width, so the screen can be narrow in a wide window. */
+@container (max-width: 640px) {
     .sel_section {
         padding: 12px;
     }
