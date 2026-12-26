@@ -126,16 +126,18 @@ public class SettingsService {
         if (changedKeys.isEmpty()) {
             return SaveResult.saved(changedKeys);
         }
-        Hashtable<String, Object> toWrite = new Hashtable<>(before);
+        // The configuration service of OSGi takes a Dictionary, and Hashtable is the one that the JDK has.
+        @SuppressWarnings("java:S1149")
+        Dictionary<String, Object> toWrite = new Hashtable<>(before);
         for (String key : changedKeys) {
             toWrite.put(key, update.storedText(key));
         }
-        record(changedKeys, oldSettings, newSettings, Outcome.SUCCESS);
+        recordSave(changedKeys, oldSettings, newSettings, Outcome.SUCCESS);
         try {
             configuration.update(toWrite);
         } catch (IOException | RuntimeException e) {
             LOGGER.error("Cannot write the configuration {}: the settings are not saved", Settings.PID, e);
-            record(changedKeys, oldSettings, newSettings, Outcome.FAILURE);
+            recordSave(changedKeys, oldSettings, newSettings, Outcome.FAILURE);
             return SaveResult.failed();
         }
         return SaveResult.saved(changedKeys);
@@ -225,7 +227,7 @@ public class SettingsService {
     }
 
     /** A failure of the log never fails the save: the event is then counted as lost. */
-    private void record(List<String> changedKeys, Settings oldSettings, Settings newSettings, Outcome outcome) {
+    private void recordSave(List<String> changedKeys, Settings oldSettings, Settings newSettings, Outcome outcome) {
         try {
             SecurityEvent.Builder event = SecurityEvent.builder(EVENT_SAVED, EventNames.CATEGORY_AUDIT, EventNames.SOURCE_SELF)
                     .outcome(outcome)

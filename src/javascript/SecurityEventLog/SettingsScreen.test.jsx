@@ -132,7 +132,7 @@ describe('a save', () => {
         // The stored settings keep the files with no limit of age: 90 days can delete some.
         await user.click(role('confirm-save'));
 
-        expect((await screen.findByText('The settings are saved.')).closest('[role="status"]')).toBeTruthy();
+        expect((await screen.findByText('The settings are saved.')).closest('output')).toBe(role('status'));
         expect(save.calls).toBe(1);
         await waitFor(() => expect(field('trustedProxies').value).toBe('10.0.0.0/8\n::1'));
         expect(field('retentionDays').value).toBe('90');
@@ -428,7 +428,9 @@ describe('a change that stops the record or deletes files', () => {
         expect(within(question).getByText('Confirm this change')).toBeTruthy();
         expect(role('confirm-stop').textContent).toContain('the module records no event');
         expect(role('confirm-delete')).toBeNull();
-        expect(question.getAttribute('role')).toBe('group');
+        // A fieldset is a group for a screen reader, and the title of the question names it.
+        expect(question.tagName).toBe('FIELDSET');
+        expect(question.getAttribute('aria-labelledby')).toBe('sel-confirm-title');
         expect(document.activeElement).toBe(role('confirm-cancel'));
         // The button with the focus reads the question and its reason.
         expect(role('confirm-cancel').getAttribute('aria-describedby')).toBe('sel-confirm-title sel-confirm-text');

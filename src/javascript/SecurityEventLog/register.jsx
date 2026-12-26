@@ -6,7 +6,7 @@ import {SettingsScreen} from './SettingsScreen';
 export const ADMIN_PERMISSION = 'securityEventLogAdmin';
 
 // Adds the screen to the server administration of Jahia.
-export default () => {
+const register = () => {
     registry.add('adminRoute', 'securityEventLog', {
         targets: ['administration-server-configuration:10'],
         requiredPermission: ADMIN_PERMISSION,
@@ -15,3 +15,5 @@ export default () => {
         render: () => <SettingsScreen/>
     });
 };
+
+export default register;

@@ -1,10 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import PropTypes from 'prop-types';
 import {useMutation} from '@apollo/client';
 import {useTranslation} from 'react-i18next';
 import styles from './SettingsScreen.module.css';
 import {SAVE_SETTINGS} from './settings.gql';
 import {ConfirmQuestion} from './ConfirmQuestion';
 import {SettingsFields} from './SettingsFields';
+import {settingsShape} from './shapes';
 import {
     FIELD_ORDER,
     firstInvalidField,
@@ -92,15 +94,14 @@ export const SettingsForm = ({settings, onSaved}) => {
     const save = async () => {
         say('saving');
         const sent = form;
-        let answer;
-        try {
-            const result = await saveSettings({variables: toVariables(baseline, sent, settings.invalidKeys)});
-            answer = result.data?.securityEventLog?.saveSettings;
-        } catch (_) {
-            // The server logs the cause. The screen says only that nothing is saved.
+        // The server logs the cause of a failure. The screen says only that nothing is saved.
+        const result = await saveSettings({variables: toVariables(baseline, sent, settings.invalidKeys)}).catch(() => null);
+        if (result === null) {
             say('saveError');
             return;
         }
+
+        const answer = result.data?.securityEventLog?.saveSettings;
 
         if (answer?.saved) {
             setErrors({});
@@ -170,7 +171,14 @@ export const SettingsForm = ({settings, onSaved}) => {
     };
 
     // The warning names a key as the screen names it, and keeps the key of the file beside it.
-    const nameOf = key => (FIELD_ORDER.includes(key) ? `${t(`field.${key}.label`)} (${key})` : key);
+    const nameOf = key => {
+        if (!FIELD_ORDER.includes(key)) {
+            return key;
+        }
+
+        const label = t(`field.${key}.label`);
+        return `${label} (${key})`;
+    };
 
     return (
         <form noValidate className={styles.sel_form} onSubmit={handleSubmit}>
@@ -190,13 +198,14 @@ export const SettingsForm = ({settings, onSaved}) => {
             />
 
             <div className={styles.sel_footer}>
-                <div role="status" data-sel-role="status">
+                {/* An output element is a status region: a screen reader announces the text that it receives. */}
+                <output className={styles.sel_status} data-sel-role="status">
                     {status.name && (
-                        <p key={status.number} className={`${styles.sel_alert} ${styles[STATUS_CLASS[status.name]]}`}>
+                        <span key={status.number} className={`${styles.sel_alert} ${styles[STATUS_CLASS[status.name]]}`}>
                             {t(`status.${status.name}`, {count: status.count})}
-                        </p>
+                        </span>
                     )}
-                </div>
+                </output>
                 {isConfirming && (
                     <ConfirmQuestion
                         risks={risks}
@@ -229,6 +238,11 @@ export const SettingsForm = ({settings, onSaved}) => {
             </div>
         </form>
     );
+};
+
+SettingsForm.propTypes = {
+    settings: settingsShape.isRequired,
+    onSaved: PropTypes.func.isRequired
 };
 
 export default SettingsForm;

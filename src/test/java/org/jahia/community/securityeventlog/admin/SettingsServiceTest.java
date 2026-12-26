@@ -22,6 +22,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -92,7 +93,7 @@ public class SettingsServiceTest {
     }
 
     @Test
-    public void givesNoLogFileWhenNoFolderIsKnown() throws IOException {
+    public void givesNoLogFileWhenNoFolderIsKnown() {
         service = new SettingsService(configurationAdmin, log, () -> allowed, "");
         store();
 
@@ -116,12 +117,9 @@ public class SettingsServiceTest {
         allowed = false;
         store();
 
-        try {
-            service.save(SettingsUpdate.builder().enabled(false).build());
-            fail("A user without the permission must not save the settings");
-        } catch (SecurityException expected) {
-            // the service refuses
-        }
+        SettingsUpdate update = SettingsUpdate.builder().enabled(false).build();
+
+        assertThrows(SecurityException.class, () -> service.save(update));
         verify(configuration, never()).update(any());
         assertTrue(log.events.isEmpty());
     }
@@ -260,7 +258,7 @@ public class SettingsServiceTest {
     }
 
     @Test
-    public void acceptsTheDefaultRulesAndTheUsualCharactersOfAPath() throws IOException {
+    public void acceptsTheDefaultRulesAndTheUsualCharactersOfAPath() {
         store("watchedRequests", "");
 
         SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(Arrays.asList(
@@ -330,7 +328,7 @@ public class SettingsServiceTest {
     }
 
     @Test
-    public void refusesATotalSizeThatIsBelowTheSizeOfOneFile() throws IOException {
+    public void refusesATotalSizeThatIsBelowTheSizeOfOneFile() {
         store("maxFileSizeMb", "50", "maxTotalSizeMb", "2048");
 
         // With such limits, the module would delete each file as soon as it leaves it.
@@ -370,7 +368,7 @@ public class SettingsServiceTest {
     }
 
     @Test
-    public void refusesAListThatIsTooLongOrAnEntryThatIsTooLong() throws IOException {
+    public void refusesAListThatIsTooLongOrAnEntryThatIsTooLong() {
         store();
         List<String> many = new ArrayList<>();
         for (int i = 0; i <= SettingsUpdate.MAX_ITEMS; i++) {

@@ -29,9 +29,9 @@ export const SettingsScreen = () => {
             <h2 id="sel-title" className={styles.sel_title}>{t('label.title')}</h2>
             <p className={styles.sel_description}>{t('label.description')}</p>
             {/* The region is there before its text, so a screen reader announces the text. */}
-            <div role="status" data-sel-role="loading">
-                {isLoading && <p className={styles.sel_loading}>{t('label.loading')}</p>}
-            </div>
+            <output className={styles.sel_status} data-sel-role="loading">
+                {isLoading && <span className={styles.sel_loading}>{t('label.loading')}</span>}
+            </output>
             {!isLoading && !settings && (
                 <div role="alert" className={`${styles.sel_alert} ${styles['sel_alert--error']}`}>
                     {t('status.loadError')}

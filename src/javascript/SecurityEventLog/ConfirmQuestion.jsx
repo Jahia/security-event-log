@@ -1,6 +1,8 @@
 import React from 'react';
+import PropTypes from 'prop-types';
 import {useTranslation} from 'react-i18next';
 import styles from './SettingsScreen.module.css';
+import {refShape} from './shapes';
 
 const NAMESPACE = 'security-event-log';
 
@@ -16,10 +18,9 @@ export const ConfirmQuestion = ({risks, cancelRef, onCancel, onConfirm}) => {
     const {t} = useTranslation(NAMESPACE);
 
     return (
-        <div
-            role="group"
+        <fieldset
             aria-labelledby="sel-confirm-title"
-            className={`${styles.sel_alert} ${styles['sel_alert--warning']}`}
+            className={`${styles.sel_alert} ${styles['sel_alert--warning']} ${styles.sel_confirm}`}
             data-sel-role="confirm"
         >
             <p id="sel-confirm-title" className={styles.sel_confirmTitle}>{t('confirm.title')}</p>
@@ -47,8 +48,15 @@ export const ConfirmQuestion = ({risks, cancelRef, onCancel, onConfirm}) => {
                     {t('confirm.confirm')}
                 </button>
             </div>
-        </div>
+        </fieldset>
     );
+};
+
+ConfirmQuestion.propTypes = {
+    risks: PropTypes.arrayOf(PropTypes.oneOf(['stop', 'delete'])).isRequired,
+    cancelRef: refShape.isRequired,
+    onCancel: PropTypes.func.isRequired,
+    onConfirm: PropTypes.func.isRequired
 };
 
 export default ConfirmQuestion;

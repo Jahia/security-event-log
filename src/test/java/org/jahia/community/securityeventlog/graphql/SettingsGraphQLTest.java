@@ -31,8 +31,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -138,7 +138,7 @@ public class SettingsGraphQLTest {
     }
 
     @Test
-    public void keepsTheStoredValueOfAnArgumentThatIsAbsent() throws IOException {
+    public void keepsTheStoredValueOfAnArgumentThatIsAbsent() {
         GqlSaveResult result = SecurityEventLogMutationExtension.securityEventLog()
                 .saveSettings(null, null, 7, null, null, null, null, null, null);
 
@@ -160,7 +160,7 @@ public class SettingsGraphQLTest {
     }
 
     @Test
-    public void refusesAUserWithoutThePermissionAlsoWhenTheSchemaLetsTheCallPass() throws RepositoryException, IOException {
+    public void refusesAUserWithoutThePermissionAlsoWhenTheSchemaLetsTheCallPass() throws IOException {
         when(root.hasPermission(AdminPermission.NAME)).thenReturn(false);
 
         assertDenied(() -> SecurityEventLogQueryExtension.securityEventLog().getSettings());
@@ -182,24 +182,22 @@ public class SettingsGraphQLTest {
     public void givesAnErrorWithoutDetailWhenTheStoreFails() throws IOException {
         when(configurationAdmin.getConfiguration(Settings.PID, "?")).thenThrow(new IOException("/secret/path"));
 
-        try {
-            SecurityEventLogQueryExtension.securityEventLog().getSettings();
-            fail("The query must fail");
-        } catch (DataFetchingException e) {
-            assertFalse(e.getMessage().contains("/secret/path"));
-        }
+        SecurityEventLogQuery query = SecurityEventLogQueryExtension.securityEventLog();
+
+        DataFetchingException failure = assertThrows(DataFetchingException.class, query::getSettings);
+
+        assertFalse(failure.getMessage().contains("/secret/path"));
     }
 
     @Test
     public void givesAnErrorWhenTheServiceIsAbsent() {
         bundleUtils.when(() -> BundleUtils.getOsgiService(SettingsService.class, null)).thenReturn(null);
 
-        try {
-            SecurityEventLogQueryExtension.securityEventLog().getSettings();
-            fail("The query must fail");
-        } catch (DataFetchingException e) {
-            assertNotNull(e.getMessage());
-        }
+        SecurityEventLogQuery query = SecurityEventLogQueryExtension.securityEventLog();
+
+        DataFetchingException failure = assertThrows(DataFetchingException.class, query::getSettings);
+
+        assertNotNull(failure.getMessage());
     }
 
     @Test
@@ -225,11 +223,8 @@ public class SettingsGraphQLTest {
     }
 
     private static void assertDenied(Runnable call) {
-        try {
-            call.run();
-            fail("The call must be refused");
-        } catch (DataFetchingException e) {
-            assertEquals("Permission denied", e.getMessage());
-        }
+        DataFetchingException refusal = assertThrows(DataFetchingException.class, call::run);
+
+        assertEquals("Permission denied", refusal.getMessage());
     }
 }

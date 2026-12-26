@@ -28,7 +28,10 @@ that `app-shell` 4.1.0 loads.
 | `init.js` | The entry point that Vite exposes. It adds a callback that loads the texts, then calls `register.jsx`. |
 | `SecurityEventLog/register.jsx` | Adds the screen to the server administration, with the key `securityEventLog`. |
 | `SecurityEventLog/SettingsScreen.jsx` | Loads the settings and shows the form, or an error. |
-| `SecurityEventLog/SettingsForm.jsx`, `fields.jsx` | The form, its fields, its messages and the question before a save that turns the log off. |
+| `SecurityEventLog/SettingsForm.jsx` | The form: its state, the save, its messages and the buttons. |
+| `SecurityEventLog/SettingsFields.jsx`, `fields.jsx` | The four sections of the form, and the three kinds of field. |
+| `SecurityEventLog/ConfirmQuestion.jsx` | The question before a save that turns the log off or that can delete files. |
+| `SecurityEventLog/shapes.js` | The `prop-types` shapes that the components share. Each component declares its props, and the lint fails without them. |
 | `SecurityEventLog/form.js` | The logic without React: the values of the form, the checks and the variables of the save. |
 | `SecurityEventLog/settings.gql.js` | The GraphQL query and the mutation. |
 | `SecurityEventLog/SettingsScreen.module.css` | The styles. Each colour pair gives its contrast ratio. |
@@ -188,8 +191,10 @@ When an administrator can change the setting on the screen, also do these steps:
 6. Add the field to `GqlSettings` and the argument to `SecurityEventLogMutation.saveSettings`. Add
    the field to the `.yml` file of the API when it is a new type. Add tests in
    `SettingsGraphQLTest`.
-7. Add the key to `form.js` and to `settings.gql.js`, the field to `SettingsForm.jsx`, and the
-   texts `field.<key>.label`, `field.<key>.hint` and `error.<key>` to `en.json`. Add tests.
+7. Add the key to `form.js`, to `settings.gql.js` and to `formShape` of `shapes.js`. Add the field
+   to `SettingsFields.jsx`. Add the texts `field.<key>.label`, `field.<key>.hint` and `error.<key>`
+   to `en.json`. A text with a count needs four keys: `key` and `key_plural` for `app-shell` 4,
+   `key_one` and `key_other` for `app-shell` 5. Add tests.
 8. Add the key to the section "The administration screen" of `README.md`, and to the specs
    `06-settingsApi.cy.ts` and `07-settingsScreen.cy.ts`.
 

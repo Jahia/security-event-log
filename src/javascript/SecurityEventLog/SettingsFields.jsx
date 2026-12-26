@@ -1,8 +1,10 @@
 import React from 'react';
+import PropTypes from 'prop-types';
 import {useTranslation} from 'react-i18next';
 import styles from './SettingsScreen.module.css';
 import {CheckboxField, ListField, TextField} from './fields';
 import {NUMBER_KEYS, permissionAccess} from './form';
+import {errorsShape, formShape, limitsShape, settingsShape} from './shapes';
 
 const NAMESPACE = 'security-event-log';
 
@@ -32,7 +34,7 @@ export const SettingsFields = ({settings, form, limits, errors, refOf, onChange}
                     name="enabled"
                     label={textOf('enabled', 'label')}
                     hint={textOf('enabled', 'hint')}
-                    checked={form.enabled}
+                    isChecked={form.enabled}
                     onChange={onChange}
                 />
                 <CheckboxField
@@ -40,7 +42,7 @@ export const SettingsFields = ({settings, form, limits, errors, refOf, onChange}
                     name="logFailedLoginName"
                     label={textOf('logFailedLoginName', 'label')}
                     hint={textOf('logFailedLoginName', 'hint')}
-                    checked={form.logFailedLoginName}
+                    isChecked={form.logFailedLoginName}
                     onChange={onChange}
                 />
             </section>
@@ -109,6 +111,15 @@ export const SettingsFields = ({settings, form, limits, errors, refOf, onChange}
             </section>
         </>
     );
+};
+
+SettingsFields.propTypes = {
+    settings: settingsShape.isRequired,
+    form: formShape.isRequired,
+    limits: limitsShape.isRequired,
+    errors: errorsShape.isRequired,
+    refOf: PropTypes.func.isRequired,
+    onChange: PropTypes.func.isRequired
 };
 
 export default SettingsFields;
