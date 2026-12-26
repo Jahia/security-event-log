@@ -1,0 +1,13 @@
+# Cluster scenario of the security event log: the installation on a cluster.
+# tests/lab/prepare.sh assembles .lab/, which each node of the lab mounts at /opt/cortex-provisioning.
+# The processing node receives this manifest, and Jahia installs each bundle on every node.
+- addMavenRepository: 'https://devtools.jahia.com/nexus/content/groups/public/@id=Public'
+- installOrUpgradeBundle:
+      - 'mvn:org.jahia.modules/app-shell/4.1.0'
+  autoStart: true
+  uninstallPreviousVersion: true
+- installOrUpgradeBundle:
+      - 'file:/opt/cortex-provisioning/security-event-log.jar'
+  autoStart: true
+  uninstallPreviousVersion: true
+- executeScript: "file:/opt/cortex-provisioning/cluster-user.groovy"

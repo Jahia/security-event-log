@@ -11,6 +11,11 @@ cp "$root"/tests/lab/*.groovy "$root"/tests/lab/*.yaml "$lab"/
 random_value() {
     printf '%sx1' "$(head -c 18 /dev/urandom | base64 | tr '+/' 'Aa')"
 }
+# The cluster scenario installs the module from the mounted folder, under a name with no version.
+jar=$(ls "$root"/target/security-event-log-*.jar 2>/dev/null | grep -v -- '-sources' | head -n 1 || true)
+if [ -n "$jar" ]; then
+    cp "$jar" "$lab/security-event-log.jar"
+fi
 random_value > "$lab/password.txt"
 random_value > "$lab/wrong-password.txt"
 chmod 755 "$lab"
