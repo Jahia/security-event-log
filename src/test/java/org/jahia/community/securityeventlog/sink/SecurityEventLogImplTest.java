@@ -113,6 +113,63 @@ public class SecurityEventLogImplTest {
         assertFalse(log.settings().isEnabled());
     }
 
+    private static SecurityEvent ownEvent(String type) {
+        return SecurityEvent.builder(type, "audit-log", "security-event-log").build();
+    }
+
+    @Test
+    public void keepsAnEventAboutTheLogItselfWhileItIsDisabledAndWritesItWhenTheLogIsOnAgain() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+        RequestContext.open(mock(HttpServletRequest.class), "203.0.113.9", "alice");
+
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.recordEvent(event("USER_CREATED"));
+        RequestContext.restore(null);
+        clock.set("2026-12-23T11:00:00Z");
+        log.modified(Map.of("enabled", "true"));
+        log.deactivate();
+
+        assertEquals(lines.toString(), 3, lines.size());
+        // The event keeps the time and the user of the moment when it was recorded.
+        assertTrue(lines.get(0), lines.get(0).startsWith("{\"timestamp\":\"2026-12-23T10:00:00.000Z\""));
+        assertTrue(lines.get(0), lines.get(0).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\""));
+        assertTrue(lines.get(0), lines.get(0).contains("\"actor\":\"alice\""));
+        assertTrue(lines.get(1), lines.get(1).startsWith("{\"timestamp\":\"2026-12-23T11:00:00.000Z\""));
+        assertTrue(lines.get(1), lines.get(1).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_CHANGED\""));
+        assertTrue(lines.get(2), lines.get(2).contains("\"eventType\":\"AUDIT_LOG_STOPPED\""));
+    }
+
+    @Test
+    public void keepsAFixedNumberOfEventsWhileItIsDisabledAndCountsTheOthersAsLost() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+
+        for (int i = 0; i < SecurityEventLogImpl.MAX_HELD_LINES + 3; i++) {
+            log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        }
+        log.modified(Map.of("enabled", "true"));
+        log.deactivate();
+
+        long saved = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\"")).count();
+        assertEquals(SecurityEventLogImpl.MAX_HELD_LINES, saved);
+        String lost = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_EVENTS_LOST\"")).findFirst().orElse("");
+        assertTrue(lines.toString(), lost.contains("\"count\":\"3\""));
+    }
+
+    @Test
+    public void keepsNoEventAfterItStopped() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        assertEquals(0, lines.stream().filter(line -> line.contains("AUDIT_LOG_SETTINGS_SAVED")).count());
+    }
+
     @Test
     public void ignoresANullEventAndAnEventAfterItStopped() {
         SecurityEventLogImpl log = log();

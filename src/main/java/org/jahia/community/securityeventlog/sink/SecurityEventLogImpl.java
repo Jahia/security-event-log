@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Clock;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -38,6 +40,9 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     static final String EVENT_SETTINGS_CHANGED = "AUDIT_LOG_SETTINGS_CHANGED";
     static final String EVENT_LOST = "AUDIT_EVENTS_LOST";
 
+    /** The most events about the log itself that wait while the configuration turns the log off. */
+    static final int MAX_HELD_LINES = 16;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityEventLogImpl.class);
     private static final long STOP_TIMEOUT_MILLIS = 5_000;
     private static final long BUILD_ERROR_LOG_INTERVAL_MILLIS = 60_000;
@@ -52,6 +57,12 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     private final AtomicLong nextBuildErrorLog = new AtomicLong();
     /** The events that a writer lost and that no file reports yet: the next writer reports them. */
     private final AtomicLong unreportedLoss = new AtomicLong();
+    /**
+     * The lines of the events about the log itself that came while the configuration turned the log
+     * off, such as a save of the settings. The next writer writes them first, so the file says who
+     * changed the settings, and who turned the log on again. The lock is the queue itself.
+     */
+    private final Deque<String> heldLines = new ArrayDeque<>();
     private final Clock clock;
     private final Function<Settings, LineSink> sinkFactory;
 
@@ -135,13 +146,58 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         }
         lifecycle.readLock().lock();
         try {
-            AsyncLineWriter writer = state.get().writer;
-            if (writer != null) {
-                offer(writer, event);
+            State current = state.get();
+            if (current.writer != null) {
+                offer(current.writer, event);
+            } else if (!current.settings.isEnabled() && isAboutTheLog(event)) {
+                hold(event);
             }
         } finally {
             lifecycle.readLock().unlock();
         }
+    }
+
+    private static boolean isAboutTheLog(SecurityEvent event) {
+        return EventNames.CATEGORY_AUDIT.equals(event.getCategory()) && EventNames.SOURCE_SELF.equals(event.getSource());
+    }
+
+    /**
+     * Keeps the line of an event for the next writer. The line is built now, so it has the time, the
+     * user and the address of this moment. An event that finds no room is counted as lost.
+     */
+    private void hold(SecurityEvent event) {
+        String line;
+        try {
+            line = lineOf(event);
+        } catch (RuntimeException e) {
+            unreportedLoss.incrementAndGet();
+            LOGGER.error("Cannot build the line of a security event of type {}: the event is counted as lost",
+                    event.getEventType(), e);
+            return;
+        }
+        synchronized (heldLines) {
+            if (heldLines.size() < MAX_HELD_LINES) {
+                heldLines.add(line);
+                return;
+            }
+        }
+        unreportedLoss.incrementAndGet();
+    }
+
+    /** Gives the writer the lines that waited for it. A line that the writer refuses is counted by it. */
+    private void release(AsyncLineWriter writer) {
+        synchronized (heldLines) {
+            String line = heldLines.poll();
+            while (line != null) {
+                writer.offer(line);
+                line = heldLines.poll();
+            }
+        }
+    }
+
+    private String lineOf(SecurityEvent event) {
+        SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
+        return EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName());
     }
 
     @Override
@@ -160,8 +216,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     /** An event whose line cannot be built is counted as lost: the failure never goes to the caller. */
     private void offer(AsyncLineWriter writer, SecurityEvent event) {
         try {
-            SecurityEvent complete = EventEnricher.enrich(event, RequestContext.current(), clock.instant());
-            writer.offer(EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName()));
+            writer.offer(lineOf(event));
         } catch (RuntimeException e) {
             writer.countLost();
             long now = clock.millis();
@@ -200,6 +255,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         }
         AsyncLineWriter writer = new AsyncLineWriter(sink, settings.getQueueSize(), this::lossLine);
         state.set(new State(settings, writer));
+        release(writer);
         recordEvent(selfEvent(eventType).build());
         return writer;
     }
