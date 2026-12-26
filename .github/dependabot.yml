@@ -1,6 +1,7 @@
 # Dependabot version updates for the Security Event Log module.
 # - maven:  the OSGi bundle.
-# - npm:    the Cypress test harness of tests/. The "npm" ecosystem also covers its Yarn lockfile.
+# - npm:    the administration screen of the root folder, and the Cypress test harness of tests/.
+#           The "npm" ecosystem also covers a Yarn lockfile.
 # - docker: the base image of the Cypress container.
 # - github-actions: the actions of the workflows.
 # See https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
@@ -27,6 +28,41 @@ updates:
       - dependency-name: "org.osgi:*"
       - dependency-name: "org.apache.karaf*"
       - dependency-name: "org.slf4j:*"
+      - dependency-name: "com.graphql-java:*"
+      - dependency-name: "io.github.graphql-java:*"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      npm-screen-dependencies:
+        patterns:
+          - "*"
+    # The app-shell of Jahia gives these libraries to the screen at run time: they are the
+    # peerDependencies of package.json. Their development version stays the lowest version that the
+    # app-shell accepts, so the screen never uses an API that an older app-shell does not have.
+    ignore:
+      - dependency-name: "react"
+      - dependency-name: "react-dom"
+      - dependency-name: "i18next"
+      - dependency-name: "react-i18next"
+      - dependency-name: "@jahia/ui-extender"
+      # Only a run of the Docker suite on a Jahia can check a new major version of these tools.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@jahia/vite-federation-plugin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@apollo/client"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "graphql"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     directory: "/tests"
