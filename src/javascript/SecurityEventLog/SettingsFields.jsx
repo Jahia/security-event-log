@@ -55,6 +55,7 @@ export const SettingsFields = ({settings, form, limits, errors, refOf, onChange}
                     <dt>{t('file.permissions')}</dt>
                     <dd>
                         <span data-sel-role="file-permissions">{settings.filePermissions}</span>
+                        {' '}
                         {access && <span className={styles.sel_factNote} data-sel-role="file-access">{t(`file.access.${access}`)}</span>}
                     </dd>
                 </dl>
