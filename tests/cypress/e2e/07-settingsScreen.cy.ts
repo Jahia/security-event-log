@@ -1,6 +1,6 @@
 import {createUser, deleteUser, grantRoles} from '@jahia/cypress';
 import {currentLine, eventsLike, findEvent, parseEvents, randomSecret, readLog} from '../utils/securityEvents';
-import {editableValues, PID, readSettings, ROLE, saveSettings, SCREEN_URL, SettingsChange} from '../utils/settings';
+import {editableValues, PID, readSettings, restoreSettings, ROLE, saveSettings, SCREEN_URL, SettingsChange} from '../utils/settings';
 
 describe('The administration screen of the settings', () => {
     // The user root passes every access check of Jahia, so two other users prove the permission.
@@ -32,14 +32,14 @@ describe('The administration screen of the settings', () => {
 
     after(() => {
         cy.apolloClient();
-        saveSettings(original);
+        restoreSettings(original);
         deleteUser(admin.username);
         deleteUser(editor.username);
     });
 
     beforeEach(() => {
         cy.apolloClient();
-        saveSettings(original);
+        restoreSettings(original);
         currentLine().then(line => {
             start = line;
         });
@@ -54,7 +54,9 @@ describe('The administration screen of the settings', () => {
         field('retentionDays').should('have.value', String(original.retentionDays));
         field('queueSize').should('have.value', String(original.queueSize));
         field('watchedRequests').invoke('val').should('equal', original.watchedRequests.join('\n'));
-        part('log-file').invoke('text').should('match', /\/security-events\.log$/);
+        part('log-file')
+            .invoke('text')
+            .should('match', /\/security-events\.log$/);
         part('file-permissions').should('have.text', 'rw-------');
         // The folder, the name and the permissions of the file have no field.
         cy.get('#sel-directory, #sel-fileName, #sel-filePermissions').should('not.exist');
@@ -101,7 +103,11 @@ describe('The administration screen of the settings', () => {
         part('status').should('have.text', '1 value is not valid. The settings are not saved.');
         cy.get('#sel-maxFileSizeMb-error').should('have.text', 'Type a whole number from 1 to 10240.');
         field('maxFileSizeMb').should('have.attr', 'aria-invalid', 'true');
-        field('maxFileSizeMb').should('have.attr', 'aria-describedby', 'sel-maxFileSizeMb-error sel-maxFileSizeMb-hint');
+        field('maxFileSizeMb').should(
+            'have.attr',
+            'aria-describedby',
+            'sel-maxFileSizeMb-error sel-maxFileSizeMb-hint'
+        );
         cy.focused().should('have.attr', 'id', 'sel-maxFileSizeMb');
         cy.apolloClient();
         readSettings().then(answer => {
@@ -116,8 +122,10 @@ describe('The administration screen of the settings', () => {
         field('trustedProxies').type('10.0.0.0/8{enter}proxy.local');
         part('save').click();
 
-        cy.get('#sel-trustedProxies-error')
-            .should('contain.text', 'This entry is not an address or a range of addresses: proxy.local.');
+        cy.get('#sel-trustedProxies-error').should(
+            'contain.text',
+            'This entry is not an address or a range of addresses: proxy.local.'
+        );
         cy.focused().should('have.attr', 'id', 'sel-trustedProxies');
         cy.apolloClient();
         readSettings().then(answer => {
@@ -223,9 +231,11 @@ describe('The administration screen of the settings', () => {
         field('watchedRequests').should('exist');
         part('save').scrollIntoView();
         part('save').should('be.visible');
-        cy.get('#sel-title').parent().then(container => {
-            expect(container[0].scrollWidth, 'width of the content').to.be.at.most(container[0].clientWidth);
-        });
+        cy.get('#sel-title')
+            .parent()
+            .then(container => {
+                expect(container[0].scrollWidth, 'width of the content').to.be.at.most(container[0].clientWidth);
+            });
     });
 
     it('shows no screen and no settings to a user who does not have the role', () => {

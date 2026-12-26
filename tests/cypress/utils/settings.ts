@@ -37,9 +37,20 @@ export interface StoredSettings {
 }
 
 /** The values that a save can change. A key that a save does not give keeps its stored value. */
-export type SettingsChange = Partial<Pick<StoredSettings,
-    'enabled' | 'maxFileSizeMb' | 'retentionDays' | 'maxTotalSizeMb' | 'queueSize' | 'clientIpHeader'
-    | 'trustedProxies' | 'watchedRequests' | 'logFailedLoginName'>>;
+export type SettingsChange = Partial<
+    Pick<
+        StoredSettings,
+        | 'enabled'
+        | 'maxFileSizeMb'
+        | 'retentionDays'
+        | 'maxTotalSizeMb'
+        | 'queueSize'
+        | 'clientIpHeader'
+        | 'trustedProxies'
+        | 'watchedRequests'
+        | 'logFailedLoginName'
+    >
+>;
 
 export interface SaveAnswer {
     saved: boolean;
@@ -57,9 +68,25 @@ const GET_SETTINGS = gql`
     query {
         securityEventLog {
             settings {
-                enabled directory fileName filePermissions logFile maxFileSizeMb retentionDays maxTotalSizeMb
-                queueSize clientIpHeader trustedProxies watchedRequests logFailedLoginName invalidKeys
-                limits { key min max }
+                enabled
+                directory
+                fileName
+                filePermissions
+                logFile
+                maxFileSizeMb
+                retentionDays
+                maxTotalSizeMb
+                queueSize
+                clientIpHeader
+                trustedProxies
+                watchedRequests
+                logFailedLoginName
+                invalidKeys
+                limits {
+                    key
+                    min
+                    max
+                }
             }
         }
     }
@@ -67,19 +94,34 @@ const GET_SETTINGS = gql`
 
 const SAVE_SETTINGS = gql`
     mutation (
-        $enabled: Boolean, $maxFileSizeMb: Int, $retentionDays: Int, $maxTotalSizeMb: Int, $queueSize: Int,
-        $clientIpHeader: String, $trustedProxies: [String], $watchedRequests: [String], $logFailedLoginName: Boolean
+        $enabled: Boolean
+        $maxFileSizeMb: Int
+        $retentionDays: Int
+        $maxTotalSizeMb: Int
+        $queueSize: Int
+        $clientIpHeader: String
+        $trustedProxies: [String]
+        $watchedRequests: [String]
+        $logFailedLoginName: Boolean
     ) {
         securityEventLog {
             saveSettings(
-                enabled: $enabled, maxFileSizeMb: $maxFileSizeMb, retentionDays: $retentionDays,
-                maxTotalSizeMb: $maxTotalSizeMb, queueSize: $queueSize, clientIpHeader: $clientIpHeader,
-                trustedProxies: $trustedProxies, watchedRequests: $watchedRequests,
+                enabled: $enabled
+                maxFileSizeMb: $maxFileSizeMb
+                retentionDays: $retentionDays
+                maxTotalSizeMb: $maxTotalSizeMb
+                queueSize: $queueSize
+                clientIpHeader: $clientIpHeader
+                trustedProxies: $trustedProxies
+                watchedRequests: $watchedRequests
                 logFailedLoginName: $logFailedLoginName
             ) {
                 saved
                 changedKeys
-                errors { key item }
+                errors {
+                    key
+                    item
+                }
             }
         }
     }
@@ -90,7 +132,9 @@ const NODE_EXISTS = gql`
         jcr {
             nodeByPath(path: $path) {
                 path
-                primaryNodeType { name }
+                primaryNodeType {
+                    name
+                }
             }
         }
     }
@@ -115,6 +159,14 @@ export const saveSettings = (change: SettingsChange): Cypress.Chainable<Answer<S
         errors: messagesOf(result)
     }));
 
+/** Gives the settings their first values back, and fails when the server does not store them. */
+export const restoreSettings = (original: SettingsChange): void => {
+    saveSettings(original).then(answer => {
+        expect(answer.errors, 'errors of the restore of the settings').to.deep.equal([]);
+        expect(answer.value?.saved, 'the settings are restored').to.equal(true);
+    });
+};
+
 /** The values of the settings that a save can change, to give them back after a spec. */
 export const editableValues = (settings: StoredSettings): SettingsChange => ({
     enabled: settings.enabled,
@@ -130,10 +182,12 @@ export const editableValues = (settings: StoredSettings): SettingsChange => ({
 
 /** The type of the node at a path of the repository, or null when the user cannot read a node there. */
 export const nodeTypeAt = (path: string): Cypress.Chainable<string | null> =>
-    cy.apollo({query: NODE_EXISTS, variables: {path}, errorPolicy: 'all'})
+    cy
+        .apollo({query: NODE_EXISTS, variables: {path}, errorPolicy: 'all'})
         .then(result => (result?.data?.jcr?.nodeByPath?.primaryNodeType?.name as string) || null);
 
 /** The lines of the configuration file of the module in the folder karaf/etc of Jahia. */
 export const readConfigurationFile = (): Cypress.Chainable<string[]> =>
-    cy.executeGroovy('groovy/readConfigurationFile.groovy', {})
+    cy
+        .executeGroovy('groovy/readConfigurationFile.groovy', {})
         .then((result: string) => (JSON.parse(result) as {lines: string[]}).lines);

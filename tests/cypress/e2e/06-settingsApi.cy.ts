@@ -8,6 +8,7 @@ import {
     readConfigurationFile,
     readSettings,
     ROLE,
+    restoreSettings,
     saveSettings,
     SettingsChange
 } from '../utils/settings';
@@ -34,14 +35,14 @@ describe('The GraphQL API of the settings', () => {
 
     after(() => {
         cy.apolloClient();
-        saveSettings(original);
+        restoreSettings(original);
         deleteUser(admin.username);
         deleteUser(editor.username);
     });
 
     beforeEach(() => {
         cy.apolloClient();
-        saveSettings(original);
+        restoreSettings(original);
         currentLine().then(line => {
             start = line;
         });
@@ -63,8 +64,12 @@ describe('The GraphQL API of the settings', () => {
             expect(settings.filePermissions).to.equal('rw-------');
             expect(settings.logFile).to.match(/\/security-events\.log$/);
             expect(settings.invalidKeys).to.deep.equal([]);
-            expect(settings.limits.map(limit => limit.key))
-                .to.deep.equal(['maxFileSizeMb', 'retentionDays', 'maxTotalSizeMb', 'queueSize']);
+            expect(settings.limits.map(limit => limit.key)).to.deep.equal([
+                'maxFileSizeMb',
+                'retentionDays',
+                'maxTotalSizeMb',
+                'queueSize'
+            ]);
             expect(settings.watchedRequests.length, 'default rules').to.be.greaterThan(0);
         });
     });
@@ -108,11 +113,18 @@ describe('The GraphQL API of the settings', () => {
         cy.wait(settleMs);
         readConfigurationFile().then(lines => {
             expect(lines[0], 'first line of the file').to.equal(marker);
-            expect(lines.filter(line => /^retentionDays\s*=/.test(line)), 'retentionDays in the file')
-                .to.deep.equal([`retentionDays = ${days}`]);
-            expect(lines.some(line => /^trustedProxies\s*=\s*10\.0\.0\.0\/8, 192\.168\.1\.10$/.test(line)),
-                'trustedProxies in the file').to.equal(true);
-            expect(lines.some(line => /^fileName\s*=/.test(line)), 'a key that the save did not change').to.equal(true);
+            expect(
+                lines.filter(line => /^retentionDays\s*=/.test(line)),
+                'retentionDays in the file'
+            ).to.deep.equal([`retentionDays = ${days}`]);
+            expect(
+                lines.some(line => /^trustedProxies\s*=\s*10\.0\.0\.0\/8, 192\.168\.1\.10$/.test(line)),
+                'trustedProxies in the file'
+            ).to.equal(true);
+            expect(
+                lines.some(line => /^fileName\s*=/.test(line)),
+                'a key that the save did not change'
+            ).to.equal(true);
         });
     });
 
@@ -134,13 +146,15 @@ describe('The GraphQL API of the settings', () => {
 
     it('refuses values that are not valid, names them, and saves no part of the change', () => {
         cy.apolloClient(admin);
+        // Jahia replaces such a text in a configuration file by a system property: a rule cannot hold it.
+        const placeholder = ['TOOL_CALL:GET:/x$', 'user.home}'].join('{');
 
         saveSettings({
             retentionDays: -1,
-            queueSize: 5,
+            queueSize: 500,
             clientIpHeader: 'X Forwarded For',
-            trustedProxies: ['10.0.0.0/8', 'proxy.local'],
-            watchedRequests: ['lower:GET:/x']
+            trustedProxies: ['10.0.0.0/8', 'proxy.local', '0.0.0.0/0'],
+            watchedRequests: ['lower:GET:/x', placeholder]
         }).then(answer => {
             expect(answer.errors).to.deep.equal([]);
             expect(answer.value.saved).to.equal(false);
@@ -148,7 +162,9 @@ describe('The GraphQL API of the settings', () => {
             expect(answer.value.errors).to.deep.include({key: 'retentionDays', item: null});
             expect(answer.value.errors).to.deep.include({key: 'clientIpHeader', item: null});
             expect(answer.value.errors).to.deep.include({key: 'trustedProxies', item: 'proxy.local'});
+            expect(answer.value.errors).to.deep.include({key: 'trustedProxies', item: '0.0.0.0/0'});
             expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: 'lower:GET:/x'});
+            expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: placeholder});
         });
 
         readSettings().then(answer => {
