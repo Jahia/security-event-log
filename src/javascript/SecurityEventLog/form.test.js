@@ -10,6 +10,8 @@ import {
     serverErrors,
     splitList,
     toForm,
+    rebase,
+    storedForm,
     toVariables,
     validate
 } from './form';
@@ -33,7 +35,7 @@ const SETTINGS = {
         {key: 'maxFileSizeMb', min: 1, max: 10240},
         {key: 'retentionDays', min: 0, max: 36500},
         {key: 'maxTotalSizeMb', min: 0, max: 1048576},
-        {key: 'queueSize', min: 1, max: 1000000}
+        {key: 'queueSize', min: 100, max: 1000000}
     ]
 };
 const LIMITS = limitsByKey(SETTINGS.limits);
@@ -75,7 +77,7 @@ describe('splitList', () => {
 
 describe('limitsByKey', () => {
     it('gives the limits of a key', () => {
-        expect(LIMITS.queueSize).toEqual({min: 1, max: 1000000});
+        expect(LIMITS.queueSize).toEqual({min: 100, max: 1000000});
         expect(limitsByKey(undefined)).toEqual({});
     });
 });
@@ -90,7 +92,7 @@ describe('validate', () => {
 
         expect(validate(form, LIMITS)).toEqual({
             maxFileSizeMb: {message: 'error.number', values: {min: 1, max: 10240}},
-            queueSize: {message: 'error.number', values: {min: 1, max: 1000000}}
+            queueSize: {message: 'error.number', values: {min: 100, max: 1000000}}
         });
     });
 
@@ -112,15 +114,26 @@ describe('validate', () => {
         expect(validate({...toForm(SETTINGS), clientIpHeader: ' X-Forwarded-For '}, LIMITS)).toEqual({});
     });
 
+    it('refuses a total size below the size of one file, and accepts 0 as no limit', () => {
+        const form = toForm(SETTINGS);
+
+        expect(validate({...form, maxFileSizeMb: '50', maxTotalSizeMb: '49'}, LIMITS))
+            .toEqual({maxTotalSizeMb: {message: 'error.maxTotalSizeMb', values: {min: 0, max: 1048576}}});
+        expect(validate({...form, maxFileSizeMb: '50', maxTotalSizeMb: '50'}, LIMITS)).toEqual({});
+        expect(validate({...form, maxFileSizeMb: '50', maxTotalSizeMb: '0'}, LIMITS)).toEqual({});
+    });
+
     it('checks a number without limits against no limit', () => {
         expect(validate({...toForm(SETTINGS), queueSize: '5'}, {})).toEqual({});
     });
 });
 
 describe('toVariables', () => {
-    it('gives the variables of the mutation', () => {
+    const loaded = toForm(SETTINGS);
+
+    it('gives only the values that differ from the loaded ones', () => {
         const form = {
-            ...toForm(SETTINGS),
+            ...loaded,
             enabled: false,
             maxFileSizeMb: ' 20 ',
             clientIpHeader: ' X-Forwarded-For ',
@@ -128,17 +141,41 @@ describe('toVariables', () => {
             watchedRequests: ''
         };
 
-        expect(toVariables(form)).toEqual({
+        expect(toVariables(loaded, form)).toEqual({
             enabled: false,
-            logFailedLoginName: true,
             maxFileSizeMb: 20,
-            retentionDays: 0,
-            maxTotalSizeMb: 2048,
-            queueSize: 10000,
             clientIpHeader: 'X-Forwarded-For',
             trustedProxies: ['10.0.0.0/8', '192.168.0.0/16'],
             watchedRequests: []
         });
+    });
+
+    it('gives nothing for a form that the user did not change', () => {
+        expect(toVariables(loaded, loaded)).toEqual({});
+    });
+
+    it('gives also the keys whose stored value is not valid, so that the save corrects the file', () => {
+        expect(toVariables(loaded, loaded, ['queueSize', 'fileName'])).toEqual({queueSize: 10000});
+    });
+});
+
+describe('storedForm', () => {
+    it('gives the texts that the form shows after the server stored its values', () => {
+        const form = {...toForm(SETTINGS), maxFileSizeMb: ' 020 ', clientIpHeader: ' X-Real-IP ', trustedProxies: '::1, 10.0.0.1\n'};
+
+        expect(storedForm(form)).toEqual({
+            ...toForm(SETTINGS), maxFileSizeMb: '20', clientIpHeader: 'X-Real-IP', trustedProxies: '::1\n10.0.0.1'
+        });
+    });
+});
+
+describe('rebase', () => {
+    it('takes the new values, and keeps the fields that the user changed since the old ones', () => {
+        const sent = {a: '1', b: '2', c: '3'};
+        const now = {a: '1', b: 'typed', c: '3'};
+        const stored = {a: '1', b: '2', c: '03'};
+
+        expect(rebase(sent, now, stored)).toEqual({a: '1', b: 'typed', c: '03'});
     });
 });
 
@@ -168,7 +205,7 @@ describe('serverErrors', () => {
 
     it('gives the limits for a number that the server refuses', () => {
         expect(serverErrors([{key: 'queueSize', item: null}], LIMITS))
-            .toEqual({queueSize: {message: 'error.number', values: {min: 1, max: 1000000}}});
+            .toEqual({queueSize: {message: 'error.number', values: {min: 100, max: 1000000}}});
     });
 
     it('ignores a key that the form does not hold', () => {

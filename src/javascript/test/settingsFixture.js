@@ -20,21 +20,8 @@ export const SETTINGS = {
         {__typename: 'SecurityEventLogNumberLimit', key: 'maxFileSizeMb', min: 1, max: 10240},
         {__typename: 'SecurityEventLogNumberLimit', key: 'retentionDays', min: 0, max: 36500},
         {__typename: 'SecurityEventLogNumberLimit', key: 'maxTotalSizeMb', min: 0, max: 1048576},
-        {__typename: 'SecurityEventLogNumberLimit', key: 'queueSize', min: 1, max: 1000000}
+        {__typename: 'SecurityEventLogNumberLimit', key: 'queueSize', min: 100, max: 1000000}
     ]
-};
-
-/** The variables that the form sends when it saves the settings of SETTINGS without a change. */
-export const VARIABLES = {
-    enabled: true,
-    logFailedLoginName: true,
-    maxFileSizeMb: 50,
-    retentionDays: 0,
-    maxTotalSizeMb: 2048,
-    queueSize: 10000,
-    clientIpHeader: '',
-    trustedProxies: [],
-    watchedRequests: ['PROVISIONING_API_CALL:POST:/modules/api/provisioning']
 };
 
 /** @returns a mock of the query that loads the settings */

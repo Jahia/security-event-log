@@ -55,7 +55,15 @@ export const limitsByKey = limits => {
     return byKey;
 };
 
-const numberError = limit => ({message: 'error.number', values: limit ? {min: limit.min, max: limit.max} : {}});
+const limitValues = limit => (limit ? {min: limit.min, max: limit.max} : {});
+const numberError = limit => ({message: 'error.number', values: limitValues(limit)});
+const totalSizeError = limit => ({message: 'error.maxTotalSizeMb', values: limitValues(limit)});
+
+/** A total size below the size of one file would delete each file at once. The value 0 sets no limit. */
+const isBelowOneFile = form => {
+    const total = Number(form.maxTotalSizeMb.trim());
+    return total !== 0 && total < Number(form.maxFileSizeMb.trim());
+};
 
 const isNumberInLimits = (text, limit) => {
     const trimmed = text.trim();
@@ -80,6 +88,10 @@ export const validate = (form, limits) => {
             errors[key] = numberError(limits[key]);
         }
     });
+    if (!errors.maxFileSizeMb && !errors.maxTotalSizeMb && isBelowOneFile(form)) {
+        errors.maxTotalSizeMb = totalSizeError(limits.maxTotalSizeMb);
+    }
+
     if (!HEADER_NAME.test(form.clientIpHeader.trim())) {
         errors.clientIpHeader = {message: 'error.clientIpHeader', values: {}};
     }
@@ -87,8 +99,8 @@ export const validate = (form, limits) => {
     return errors;
 };
 
-/** @returns the variables of the mutation that saves the form */
-export const toVariables = form => ({
+/** @returns the value of each key of the mutation, as the form holds it */
+const allVariables = form => ({
     enabled: form.enabled,
     logFailedLoginName: form.logFailedLoginName,
     maxFileSizeMb: Number(form.maxFileSizeMb.trim()),
@@ -101,6 +113,35 @@ export const toVariables = form => ({
 });
 
 /**
+ * The save sends only what the user changed. The server keeps the stored value of a key that is
+ * absent, so a form that another administrator made stale does not undo the change of that
+ * administrator.
+ *
+ * @param loaded      the values that the form compares with
+ * @param form        the values of the form
+ * @param invalidKeys the keys whose stored value is not valid: the save sends them, to correct the file
+ * @returns the variables of the mutation that saves the form
+ */
+export const toVariables = (loaded, form, invalidKeys = []) => Object.fromEntries(
+    Object.entries(allVariables(form)).filter(([key]) => loaded[key] !== form[key] || invalidKeys.includes(key))
+);
+
+/** @returns the texts that the form shows once the server stored its values: '050' is stored as '50' */
+export const storedForm = form => toForm(allVariables(form));
+
+/**
+ * Gives the form new values to compare with, and keeps what the user typed in the meantime.
+ *
+ * @param before  the values that the form compared with
+ * @param current the values of the form now
+ * @param after   the new values to compare with
+ * @returns the new values, with the value of the form for each field that differs from the old ones
+ */
+export const rebase = (before, current, after) => Object.fromEntries(
+    Object.keys(after).map(key => [key, current[key] === before[key] ? after[key] : current[key]])
+);
+
+/**
  * @param errors the errors of the save result of the GraphQL API
  * @param limits the limits of the numbers, as limitsByKey gives them
  * @returns the errors as {field: {message, values}}
@@ -109,7 +150,10 @@ export const serverErrors = (errors, limits = {}) => {
     const byField = {};
     const itemsByField = {};
     (errors || []).filter(error => FIELD_ORDER.includes(error.key)).forEach(error => {
-        if (NUMBER_KEYS.includes(error.key)) {
+        if (error.key === 'maxTotalSizeMb') {
+            // The form already checked the limits of the number: the server refuses the total for the size of one file.
+            byField[error.key] = totalSizeError(limits[error.key]);
+        } else if (NUMBER_KEYS.includes(error.key)) {
             byField[error.key] = numberError(limits[error.key]);
         } else if (error.item && !byField[error.key]) {
             itemsByField[error.key] = [...(itemsByField[error.key] || []), error.item];

@@ -87,11 +87,12 @@
   "error": {
     "number": "Type a whole number from {{min}} to {{max}}.",
     "clientIpHeader": "Type a header name of 64 characters at most, with letters, digits and hyphens only. For example: X-Forwarded-For.",
-    "trustedProxies": "The list is not valid. Keep 100 entries at most, and type each entry as an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
-    "trustedProxiesItem_one": "This entry is not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
-    "trustedProxiesItem_other": "These {{count}} entries are not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8.",
-    "watchedRequests": "The list is not valid. Keep 100 rules at most, and 512 characters at most in a rule.",
-    "watchedRequestsItem_one": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and the path starts with a slash.",
-    "watchedRequestsItem_other": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and the path starts with a slash."
+    "maxTotalSizeMb": "Type 0 to set no limit, or a whole number up to {{max}} that is not lower than the largest size of one file.",
+    "trustedProxies": "The list is too long. Keep 64 entries at most, and 2048 characters at most in the whole list.",
+    "trustedProxiesItem_one": "This entry is not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8. A range cannot be wider than /8, or /16 for IPv6.",
+    "trustedProxiesItem_other": "These {{count}} entries are not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8. A range cannot be wider than /8, or /16 for IPv6.",
+    "watchedRequests": "The list is too long. Keep 64 rules at most, 512 characters at most in a rule, and 2048 characters at most in the whole list.",
+    "watchedRequestsItem_one": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only.",
+    "watchedRequestsItem_other": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only."
   }
 }

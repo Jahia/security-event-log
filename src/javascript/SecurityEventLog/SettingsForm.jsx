@@ -11,8 +11,10 @@ import {
     limitsByKey,
     NUMBER_KEYS,
     permissionAccess,
+    rebase,
     riskyChanges,
     serverErrors,
+    storedForm,
     toForm,
     toVariables,
     validate
@@ -40,7 +42,8 @@ export const SettingsForm = ({settings, onSaved}) => {
     const {t} = useTranslation(NAMESPACE);
     const loaded = useMemo(() => toForm(settings), [settings]);
     const limits = useMemo(() => limitsByKey(settings.limits), [settings]);
-    const [form, setForm] = useState(loaded);
+    // The values of the form, and the ones that it compares them with: the stored settings as the form knows them.
+    const [{baseline, form}, setValues] = useState({baseline: loaded, form: loaded});
     const [errors, setErrors] = useState({});
     // The number changes at each message, so the same message twice in a row is announced twice.
     const [status, setStatus] = useState({name: null, number: 0});
@@ -50,11 +53,13 @@ export const SettingsForm = ({settings, onSaved}) => {
     const controls = useRef({});
     const [saveSettings, {loading: saving}] = useMutation(SAVE_SETTINGS);
     const isConfirming = risks.length > 0;
-    const canReset = !saving && isDirty(loaded, form);
+    const canReset = !saving && isDirty(baseline, form);
 
-    // The form shows the stored values again after each save.
+    // New stored values replace the old ones. A field that the user changed in the meantime keeps its value.
     useEffect(() => {
-        setForm(loaded);
+        setValues(previous => (previous.baseline === loaded ?
+            previous :
+            {baseline: loaded, form: rebase(previous.baseline, previous.form, loaded)}));
     }, [loaded]);
 
     // The focus moves after the render, when the field already has its error and its state.
@@ -72,7 +77,7 @@ export const SettingsForm = ({settings, onSaved}) => {
     const moveFocusTo = target => setFocusRequest(previous => ({target, number: previous.number + 1}));
 
     const handleChange = (name, value) => {
-        setForm(previous => ({...previous, [name]: value}));
+        setValues(previous => ({...previous, form: {...previous.form, [name]: value}}));
         // The error of a field goes away when the user changes its value.
         setErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== name)));
         say(null);
@@ -87,9 +92,10 @@ export const SettingsForm = ({settings, onSaved}) => {
 
     const save = async () => {
         say('saving');
+        const sent = form;
         let answer;
         try {
-            const result = await saveSettings({variables: toVariables(form)});
+            const result = await saveSettings({variables: toVariables(baseline, sent, settings.invalidKeys)});
             answer = result.data?.securityEventLog?.saveSettings;
         } catch (_) {
             // The server logs the cause. The screen says only that nothing is saved.
@@ -99,6 +105,9 @@ export const SettingsForm = ({settings, onSaved}) => {
 
         if (answer?.saved) {
             setErrors({});
+            // The saved values are the ones to compare with from now on, also when the reload fails.
+            const stored = storedForm(sent);
+            setValues(previous => ({baseline: stored, form: rebase(sent, previous.form, stored)}));
             say(answer.changedKeys.length > 0 ? 'saved' : 'unchanged');
             // A reload that fails must not hide that the save succeeded: the form keeps its values.
             await Promise.resolve(onSaved()).catch(() => undefined);
@@ -122,7 +131,7 @@ export const SettingsForm = ({settings, onSaved}) => {
         }
 
         setErrors({});
-        const risky = riskyChanges(loaded, form);
+        const risky = riskyChanges(baseline, form);
         if (risky.length > 0) {
             say(null);
             setRisks(risky);
@@ -155,7 +164,7 @@ export const SettingsForm = ({settings, onSaved}) => {
             return;
         }
 
-        setForm(loaded);
+        setValues(previous => ({...previous, form: previous.baseline}));
         setErrors({});
         setRisks([]);
         say('reverted');

@@ -7,7 +7,7 @@ import {GraphQLError} from 'graphql';
 import {SettingsScreen} from './SettingsScreen';
 import {GET_SETTINGS, SAVE_SETTINGS} from './settings.gql';
 import {missingKeys} from '../test/setup';
-import {loadMock, saveMock, SETTINGS, settingsError, VARIABLES} from '../test/settingsFixture';
+import {loadMock, saveMock, SETTINGS, settingsError} from '../test/settingsFixture';
 
 const show = mocks => render(
     <MockedProvider mocks={mocks}>
@@ -83,7 +83,7 @@ describe('the settings screen', () => {
         const queue = screen.getByLabelText('Events that can wait for the disk');
         expect(queue.id).toBe('sel-queueSize');
         expect(document.getElementById(queue.getAttribute('aria-describedby')).textContent)
-            .toContain('From 1 to 1000000.');
+            .toContain('From 100 to 1000000.');
         expect(queue.getAttribute('aria-required')).toBe('true');
         expect(field('clientIpHeader').getAttribute('aria-required')).toBeNull();
         expect(screen.getAllByRole('heading', {level: 3}).map(heading => heading.textContent))
@@ -119,7 +119,7 @@ describe('the settings screen', () => {
 describe('a save', () => {
     it('sends the values of the form, then shows the stored values', async () => {
         const user = userEvent.setup();
-        const variables = {...VARIABLES, retentionDays: 90, clientIpHeader: 'X-Forwarded-For', trustedProxies: ['10.0.0.0/8', '::1']};
+        const variables = {retentionDays: 90, clientIpHeader: 'X-Forwarded-For', trustedProxies: ['10.0.0.0/8', '::1']};
         const save = saveMock(variables, {changedKeys: ['retentionDays', 'clientIpHeader', 'trustedProxies']});
         const stored = {...SETTINGS, retentionDays: 90, clientIpHeader: 'X-Forwarded-For', trustedProxies: ['10.0.0.0/8', '::1']};
         show([loadMock(), save, loadMock(stored)]);
@@ -140,7 +140,7 @@ describe('a save', () => {
 
     it('says that nothing changed when the server changed no key', async () => {
         const user = userEvent.setup();
-        show([loadMock(), saveMock(VARIABLES, {changedKeys: []}), loadMock()]);
+        show([loadMock(), saveMock({}, {changedKeys: []}), loadMock()]);
         await loaded();
 
         await user.click(role('save'));
@@ -162,7 +162,7 @@ describe('a save', () => {
         expect(errorOf('maxFileSizeMb').textContent).toBe('Type a whole number from 1 to 10240.');
         // The error comes first in the description: a screen reader reads it before the long hint.
         expect(field('maxFileSizeMb').getAttribute('aria-describedby')).toBe('sel-maxFileSizeMb-error sel-maxFileSizeMb-hint');
-        expect(errorOf('queueSize').textContent).toBe('Type a whole number from 1 to 1000000.');
+        expect(errorOf('queueSize').textContent).toBe('Type a whole number from 100 to 1000000.');
         expect(document.activeElement).toBe(field('maxFileSizeMb'));
         expect(field('retentionDays').getAttribute('aria-invalid')).toBeNull();
         expect(errorOf('retentionDays')).toBeNull();
@@ -185,7 +185,7 @@ describe('a save', () => {
 
     it('shows the entry that the server refuses, and gives it the focus', async () => {
         const user = userEvent.setup();
-        const variables = {...VARIABLES, trustedProxies: ['proxy.local', '10.0.0.0/99'], watchedRequests: ['lower:GET:/x']};
+        const variables = {trustedProxies: ['proxy.local', '10.0.0.0/99'], watchedRequests: ['lower:GET:/x']};
         show([loadMock(), saveMock(variables, {
             saved: false,
             errors: [
@@ -210,7 +210,7 @@ describe('a save', () => {
 
     it('removes the message of an error when the user saves a valid value', async () => {
         const user = userEvent.setup();
-        show([loadMock(), saveMock({...VARIABLES, queueSize: 5}, {changedKeys: ['queueSize']}), loadMock({...SETTINGS, queueSize: 5})]);
+        show([loadMock(), saveMock({queueSize: 500}, {changedKeys: ['queueSize']}), loadMock({...SETTINGS, queueSize: 500})]);
         await loaded();
 
         await type(user, 'queueSize', '0');
@@ -218,7 +218,7 @@ describe('a save', () => {
         expect(errorOf('queueSize')).not.toBeNull();
 
         // The error goes away as soon as the user changes the value.
-        await type(user, 'queueSize', '5');
+        await type(user, 'queueSize', '500');
         expect(role('status').textContent).toBe('');
         expect(errorOf('queueSize')).toBeNull();
         expect(field('queueSize').getAttribute('aria-invalid')).toBeNull();
@@ -230,20 +230,20 @@ describe('a save', () => {
 
     it('says that the settings are saved also when it cannot load them again', async () => {
         const user = userEvent.setup();
-        show([loadMock(), saveMock({...VARIABLES, queueSize: 5}, {changedKeys: ['queueSize']})]);
+        show([loadMock(), saveMock({queueSize: 500}, {changedKeys: ['queueSize']})]);
         await loaded();
 
-        await type(user, 'queueSize', '5');
+        await type(user, 'queueSize', '500');
         await user.click(role('save'));
 
         expect(await screen.findByText('The settings are saved.')).toBeTruthy();
-        expect(field('queueSize').value).toBe('5');
+        expect(field('queueSize').value).toBe('500');
         expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('reports a save that the server could not do', async () => {
         const user = userEvent.setup();
-        show([loadMock(), saveMock(VARIABLES, {saved: false, errors: []})]);
+        show([loadMock(), saveMock({}, {saved: false, errors: []})]);
         await loaded();
 
         await user.click(role('save'));
@@ -251,9 +251,105 @@ describe('a save', () => {
         expect(await screen.findByText('The settings are not saved. Read the log of Jahia, then try again.')).toBeTruthy();
     });
 
+    it('sends only the values that the user changed', async () => {
+        const user = userEvent.setup();
+        // Another administrator turned the log on after this form loaded: the form still shows it off.
+        const stale = {...SETTINGS, enabled: false};
+        const save = saveMock({queueSize: 500}, {changedKeys: ['queueSize']});
+        show([loadMock(stale), save, loadMock({...SETTINGS, queueSize: 500})]);
+        await loaded();
+
+        await type(user, 'queueSize', '500');
+        await user.click(role('save'));
+
+        expect(await screen.findByText('The settings are saved.')).toBeTruthy();
+        expect(save.calls).toBe(1);
+        // The reload brings the value that the other administrator stored.
+        await waitFor(() => expect(field('enabled').checked).toBe(true));
+    });
+
+    it('sends again a value that the file holds and that is not valid', async () => {
+        const user = userEvent.setup();
+        const save = saveMock({retentionDays: 0}, {changedKeys: ['retentionDays']});
+        show([loadMock({...SETTINGS, invalidKeys: ['retentionDays', 'directory']}), save, loadMock()]);
+        await loaded();
+
+        await user.click(role('save'));
+
+        expect(await screen.findByText('The settings are saved.')).toBeTruthy();
+        expect(save.calls).toBe(1);
+    });
+
+    it('keeps what the user types in another field while a save runs', async () => {
+        const user = userEvent.setup();
+        const save = saveMock({queueSize: 500}, {changedKeys: ['queueSize']});
+        save.delay = 400;
+        show([loadMock(), save, loadMock({...SETTINGS, queueSize: 500})]);
+        await loaded();
+
+        await type(user, 'queueSize', '500');
+        await user.click(role('save'));
+        await type(user, 'clientIpHeader', 'X-Real-IP');
+
+        expect(await screen.findByText('The settings are saved.')).toBeTruthy();
+        await waitFor(() => expect(isOff(role('save'))).toBe(false));
+        expect(field('clientIpHeader').value).toBe('X-Real-IP');
+        expect(field('queueSize').value).toBe('500');
+        expect(isOff(role('reset'))).toBe(false);
+    });
+
+    it('shows the stored text of a value after a save that changed nothing', async () => {
+        const user = userEvent.setup();
+        show([loadMock(), saveMock({maxFileSizeMb: 50}, {changedKeys: []}), loadMock()]);
+        await loaded();
+
+        await type(user, 'maxFileSizeMb', '050');
+        await user.click(role('save'));
+
+        expect(await screen.findByText('The settings already hold these values. Nothing changed.')).toBeTruthy();
+        await waitFor(() => expect(field('maxFileSizeMb').value).toBe('50'));
+        expect(isOff(role('reset'))).toBe(true);
+    });
+
+    it('compares the next change with the saved values when it cannot load them again', async () => {
+        const user = userEvent.setup();
+        const first = saveMock({retentionDays: 90}, {changedKeys: ['retentionDays']});
+        const second = saveMock({retentionDays: 60}, {changedKeys: ['retentionDays']});
+        // No mock answers the reload: it fails.
+        show([loadMock(), first, second]);
+        await loaded();
+
+        await type(user, 'retentionDays', '90');
+        await user.click(role('save'));
+        await user.click(role('confirm-save'));
+        expect(await screen.findByText('The settings are saved.')).toBeTruthy();
+        // The saved values are the ones that "Undo" gives back: nothing is left to undo.
+        await waitFor(() => expect(isOff(role('reset'))).toBe(true));
+
+        // From 90 days to 60, the module can delete files: the screen asks.
+        await type(user, 'retentionDays', '60');
+        await user.click(role('save'));
+
+        expect(role('confirm-delete')).not.toBeNull();
+        expect(second.calls).toBe(0);
+    });
+
+    it('refuses a total size that is below the size of one file', async () => {
+        const user = userEvent.setup();
+        show([loadMock()]);
+        await loaded();
+
+        await type(user, 'maxTotalSizeMb', '10');
+        await user.click(role('save'));
+
+        expect(errorOf('maxTotalSizeMb').textContent)
+            .toBe('Type 0 to set no limit, or a whole number up to 1048576 that is not lower than the largest size of one file.');
+        expect(document.activeElement).toBe(field('maxTotalSizeMb'));
+    });
+
     it('reports a save that got no answer', async () => {
         const user = userEvent.setup();
-        show([loadMock(), {request: {query: SAVE_SETTINGS, variables: VARIABLES}, error: new Error('network')}]);
+        show([loadMock(), {request: {query: SAVE_SETTINGS, variables: {}}, error: new Error('network')}]);
         await loaded();
 
         await user.click(role('save'));
@@ -300,7 +396,7 @@ describe('a save', () => {
 
     it('says that it saves, and keeps the focus on the save button', async () => {
         const user = userEvent.setup();
-        const save = saveMock(VARIABLES, {changedKeys: []});
+        const save = saveMock({}, {changedKeys: []});
         save.delay = 50;
         show([loadMock(), save, loadMock()]);
         await loaded();
@@ -321,7 +417,7 @@ describe('a save', () => {
 describe('a change that stops the record or deletes files', () => {
     it('asks the user before it saves, and saves nothing when the user goes back', async () => {
         const user = userEvent.setup();
-        const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
+        const save = saveMock({enabled: false}, {changedKeys: ['enabled']});
         show([loadMock(), save]);
         await loaded();
 
@@ -350,7 +446,7 @@ describe('a change that stops the record or deletes files', () => {
 
     it('saves when the user confirms, and gives the focus to the save button', async () => {
         const user = userEvent.setup();
-        const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
+        const save = saveMock({enabled: false}, {changedKeys: ['enabled']});
         show([loadMock(), save, loadMock({...SETTINGS, enabled: false})]);
         await loaded();
 
@@ -366,7 +462,7 @@ describe('a change that stops the record or deletes files', () => {
 
     it('asks before a save that lets the module delete log files', async () => {
         const user = userEvent.setup();
-        const save = saveMock({...VARIABLES, retentionDays: 9}, {changedKeys: ['retentionDays']});
+        const save = saveMock({retentionDays: 9}, {changedKeys: ['retentionDays']});
         show([loadMock(), save, loadMock({...SETTINGS, retentionDays: 9})]);
         await loaded();
 
@@ -385,7 +481,7 @@ describe('a change that stops the record or deletes files', () => {
 
     it('sends nothing when the user presses Enter in a field while the question is open', async () => {
         const user = userEvent.setup();
-        const save = saveMock({...VARIABLES, enabled: false}, {changedKeys: ['enabled']});
+        const save = saveMock({enabled: false}, {changedKeys: ['enabled']});
         show([loadMock(), save]);
         await loaded();
 
@@ -401,11 +497,11 @@ describe('a change that stops the record or deletes files', () => {
     it('asks nothing when the record is already off', async () => {
         const user = userEvent.setup();
         const off = {...SETTINGS, enabled: false};
-        const save = saveMock({...VARIABLES, enabled: false, queueSize: 5}, {changedKeys: ['queueSize']});
-        show([loadMock(off), save, loadMock({...off, queueSize: 5})]);
+        const save = saveMock({queueSize: 500}, {changedKeys: ['queueSize']});
+        show([loadMock(off), save, loadMock({...off, queueSize: 500})]);
         await screen.findByLabelText('Record the security events');
 
-        await type(user, 'queueSize', '5');
+        await type(user, 'queueSize', '500');
         await user.click(role('save'));
 
         expect(await screen.findByText('The settings are saved.')).toBeTruthy();
