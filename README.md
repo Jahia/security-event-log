@@ -21,12 +21,33 @@ of Jahia, with no configuration.
 ## Requirements
 
 - Jahia 8.2.3.0 or later. The lab test of this module ran on Jahia 8.2.3.12.
-- Java 11 and Maven to build the module.
+- The module `app-shell` 4.1.0 or later, for [the administration screen](#the-administration-screen).
+  Jahia 8.2.3 contains `app-shell` 3.4.1, so you install the newer version first.
+  [The installation](#installation) gives the steps.
+- The modules `graphql-dxm-provider` and `serverSettings`, which each Jahia contains.
+- Java 11 and Maven to build the module. The build installs Node.js 22 and Yarn in the folder of
+  the project, for the administration screen.
 
 ## Installation
 
-The module is one JAR file. Take the JAR of a release, or build it from the sources. Deploy it as any
-other Jahia module, for example with the module page of the server administration, and start it.
+The module is one JAR file. Take the JAR of a release, or build it from the sources.
+
+1. Install `app-shell` 4.1.0 or later, if the server has an older version. The module does not
+   start without it, and it then records no event. The module page of the server administration
+   shows the version that the server has. This step of a provisioning script installs version
+   4.1.0 from the public repository of Jahia:
+
+   ```yaml
+   - installOrUpgradeBundle:
+         - 'mvn:org.jahia.modules/app-shell/4.1.0'
+     autoStart: true
+     uninstallPreviousVersion: true
+   ```
+
+2. Deploy the JAR as any other Jahia module, for example with the module page of the server
+   administration, and start it.
+
+Versions 1 and 2 of the module have no administration screen and do not need `app-shell` 4.1.0.
 
 ## Build
 
@@ -36,7 +57,8 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-2.0.1-SNAPSHOT.jar`. The build
+The build writes the JAR in `target/`, for example `target/security-event-log-3.0.0-SNAPSHOT.jar`. The build
+also builds the administration screen with Vite, and runs its unit tests with Vitest. The build
 fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
 The workflow `.github/workflows/on-merge.yml` sends this SBOM to OWASP Dependency-Track on each push
@@ -280,7 +302,25 @@ the request, so the script of a Groovy console call is not in the log.
 | -- | -- | -- |
 | `AUDIT_LOG_STARTED`, `AUDIT_LOG_STOPPED` | The module started or stopped. | 8.15 Logging |
 | `AUDIT_LOG_SETTINGS_CHANGED` | The configuration of the module changed. | 8.15 Logging |
+| `AUDIT_LOG_SETTINGS_SAVED` | A user saved the settings with [the administration screen](#the-administration-screen) or with its API. | 8.15 Logging |
 | `AUDIT_EVENTS_LOST` | The module lost events. The field `detail.count` gives their number. | 8.15 Logging |
+
+The module records an `AUDIT_LOG_SETTINGS_SAVED` event before it writes the configuration. The
+`actor` field is the user who saved. The field `detail.changedKeys` lists the keys that changed.
+For each of these keys, `detail.old.<key>` is the value before the save and `detail.new.<key>` is
+the value after it.
+
+The `outcome` of this event is `success`. If the write then fails, the module records a second
+event with the outcome `failure`. A save that changes no value gives no event.
+
+Jahia applies the saved configuration a moment later, and the module then records
+`AUDIT_LOG_SETTINGS_CHANGED`. A change of the file in `karaf/etc` gives this second event only,
+because the module does not know who changed the file. The `OSGI_CONFIG_UPDATED` event of the same
+change has the user, when the change came in an HTTP request.
+
+While the key `enabled` is `false`, the module keeps the events of this table in memory, 16 at most.
+It writes them when the log is on again, with the time and the user of the moment when they
+occurred. The file therefore says who turned the log on again.
 
 ## The data that the module never writes
 
@@ -417,6 +457,74 @@ The module accepts these values:
 A rule can end with `?name=value`. The rule then records only the requests in which the parameter
 `name` has this value. The default rule of the Groovy console uses `?runScript=true`. The
 console runs a script when a `GET` request or a `POST` request has this parameter.
+
+## The administration screen
+
+The server administration of Jahia has an entry **Security event log**, below **Configuration**.
+The screen shows the settings of the module and saves a change of them. Its address is
+`/jahia/administration/securityEventLog`.
+
+A user needs the permission `securityEventLogAdmin` to see the entry and to use the screen. The
+module installs the role `security-event-log-administrator`, which has this permission and the
+access to the administration. Give the role to a user on the server, in **Users and Roles**. The
+user `root` needs no role.
+
+A user who has this permission can turn the log off. Give the role to as few users as you can.
+
+The screen changes these keys: `enabled`, `logFailedLoginName`, `maxFileSizeMb`, `retentionDays`,
+`maxTotalSizeMb`, `queueSize`, `clientIpHeader`, `trustedProxies` and `watchedRequests`. It shows
+the path of the active file and the permissions of the files, and it cannot change them. To change
+`directory`, `fileName` or `filePermissions`, change the file in `karaf/etc`. A web request that
+could choose the folder and the name of a file that Jahia writes would be a risk for the server.
+
+When you save, the server checks each value again:
+
+- A number must be in the range that [Configuration](#configuration) gives.
+- `clientIpHeader` has 64 characters at most, with letters, digits and hyphens only.
+- A list has 100 entries at most, and an entry has 512 characters at most. An entry cannot contain
+  a comma.
+- An entry of `trustedProxies` is an address or a CIDR range.
+- An entry of `watchedRequests` is a rule `EVENT_TYPE:METHOD:/path`.
+
+If one value is not valid, the server saves no part of the change, and the screen shows the error
+below the field. The screen asks you to confirm a save that turns the log off.
+
+The module writes the saved values to the file `org.jahia.community.securityeventlog.cfg`, and it
+keeps the other lines of the file. Each save gives an `AUDIT_LOG_SETTINGS_SAVED` event, which
+[The log itself](#the-log-itself) describes.
+
+The texts of the screen are in English only.
+
+### The GraphQL API
+
+The screen uses a GraphQL API, which another client can use too. Each field needs the permission
+`securityEventLogAdmin`.
+
+```graphql
+query {
+    securityEventLog {
+        settings {
+            enabled logFile filePermissions maxFileSizeMb retentionDays maxTotalSizeMb queueSize
+            clientIpHeader trustedProxies watchedRequests logFailedLoginName invalidKeys
+            limits { key min max }
+        }
+    }
+}
+
+mutation {
+    securityEventLog {
+        saveSettings(retentionDays: 90, trustedProxies: ["10.0.0.0/8"]) {
+            saved
+            changedKeys
+            errors { key item }
+        }
+    }
+}
+```
+
+`saveSettings` changes only the keys that the call gives. The field `invalidKeys` of `settings`
+lists the keys whose stored value is not valid. The field `errors` of the answer lists the keys
+that the server refused, and `item` is the entry of a list that is not valid.
 
 ## The log files
 
@@ -585,6 +693,10 @@ that the module could not link to an HTTP request: examine it.
   covers this case with `jahia-sudo` installed.
 - **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
   request that Jahia authenticates at that moment can run one authentication valve twice.
+- **Administration screen.** The module does not start on a server whose `app-shell` is older than
+  4.1.0, and it then records no event. No test covers a save of the settings in a cluster: the
+  tests ran on a standalone node. The events that wait while the log is off are lost if the module
+  or Jahia stops before the log is on again.
 - **Other tools.** The default rules watch the provisioning API and the Groovy console. The other
   pages of the Jahia tools are recorded only if you add a rule for them to `watchedRequests`.
 
