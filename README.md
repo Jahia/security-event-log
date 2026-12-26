@@ -720,22 +720,24 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 275 tests, and JaCoCo reports a
-line coverage of 96.3 %.
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 322 tests, and JaCoCo reports a
+line coverage of 96.6 %. The same command runs the 67 tests of the administration screen with
+Vitest, which reports a line coverage of 99.5 %.
 
-The folder `tests` contains an end-to-end suite of 29 Cypress tests, which uses the `@jahia/cypress`
+The folder `tests` contains an end-to-end suite of 48 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
-for the event. Three specs act as a user who is not `root`. [`tests/README.md`](tests/README.md)
-gives the commands.
+for the event. Eleven of the tests use the administration screen in a browser. Five specs act as a
+user who is not `root`. [`tests/README.md`](tests/README.md) gives the commands.
 
 The folder `tests/lab` contains a scenario for a Jahia lab of Cortex. The scenario creates two test
 users, changes their rights, calls the administration endpoints and removes the users. The script
 `verify.py` then checks that the log contains 32 expected events. It also checks that no line
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
-The Cypress suite passed on Jahia 8.2.3.12 on a standalone node. The lab scenario passed there on an
-earlier build of 1.0.0, and nobody ran it on version 2.0.0. No test covers a cluster, a single sign-on login, or the
-rotation of the file on a real server. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
+The Cypress suite passed on Jahia 8.2.3.12 with `app-shell` 4.1.0, on a standalone node. The lab
+scenario passed on an earlier build of 1.0.0, and nobody ran it on a later version. No test covers
+a cluster, a single sign-on login, or the rotation of the file on a real server. No test uses the
+screen with a screen reader, or with `app-shell` 5. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
 
 ## Security and license
 

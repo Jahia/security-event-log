@@ -19,13 +19,15 @@ Each spec does an action, then reads the log file of the module and looks for th
 | `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
 | `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
 | `06-settingsApi.cy.ts` | The GraphQL API of the settings: a read, a save and the values that the server refuses. `AUDIT_LOG_SETTINGS_SAVED`, with the user, the old values and the new values. The spec also reads the configuration file after a save. |
-| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save and the errors. The question before a save that stops the record or can delete files. The keyboard, and a window of 320 pixels. |
+| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save and the errors. The question before a save that stops the record or can delete files. The keyboard, and a column of 320 pixels. The menu entry, which a user who has only the administration of Jahia does not see. |
 
 The specs also check that the log contains no password, no session identifier, no script text and
 no configuration value. Each of these values is random, so a spec can search the whole log for it.
 
 Five specs act as a user who is not `root`. The two specs of the settings use a user who has the
-role `security-event-log-administrator`, and a user who does not have it. The user `root` passes every access check of Jahia.
+role `security-event-log-administrator`, and a user who has no role. The spec of the screen also
+creates a role that gives only the administration of Jahia, and a user who has that role. The user
+`root` passes every access check of Jahia.
 A test as `root` therefore proves nothing about a refused request, or about the actor of an event.
 
 ## How a spec reads the log
@@ -109,6 +111,11 @@ docker cp "cypress:/home/jahians/results" .   # copy the reports to results/
 
 Run `ci.build.sh` again after each change of the module or of this folder. If you do not, the image
 has the old files.
+
+`ci.startup.sh` also starts when `ci.build.sh` failed. It then runs the image of an earlier build,
+with the old specs and the old module, and a green result says nothing about your change. In the
+output of the run, check the line `Specs: 7 found` and the name of the JAR in the line
+`Submitting module from`.
 
 The reports stay in the Cypress container until you copy them. To stop and remove the containers, run
 `source set-env.sh && docker-compose down`.
