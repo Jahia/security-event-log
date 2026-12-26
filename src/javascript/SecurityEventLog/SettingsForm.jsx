@@ -3,14 +3,13 @@ import {useMutation} from '@apollo/client';
 import {useTranslation} from 'react-i18next';
 import styles from './SettingsScreen.module.css';
 import {SAVE_SETTINGS} from './settings.gql';
-import {CheckboxField, ListField, TextField} from './fields';
+import {ConfirmQuestion} from './ConfirmQuestion';
+import {SettingsFields} from './SettingsFields';
 import {
     FIELD_ORDER,
     firstInvalidField,
     isDirty,
     limitsByKey,
-    NUMBER_KEYS,
-    permissionAccess,
     rebase,
     riskyChanges,
     serverErrors,
@@ -170,11 +169,8 @@ export const SettingsForm = ({settings, onSaved}) => {
         say('reverted');
     };
 
-    const errorOf = name => (errors[name] ? t(errors[name].message, errors[name].values) : '');
-    const textOf = (name, part) => t(`field.${name}.${part}`, limits[name] || {});
     // The warning names a key as the screen names it, and keeps the key of the file beside it.
     const nameOf = key => (FIELD_ORDER.includes(key) ? `${t(`field.${key}.label`)} (${key})` : key);
-    const access = permissionAccess(settings.filePermissions);
 
     return (
         <form noValidate className={styles.sel_form} onSubmit={handleSubmit}>
@@ -184,88 +180,14 @@ export const SettingsForm = ({settings, onSaved}) => {
                 </p>
             )}
 
-            <section aria-labelledby="sel-section-recording" className={styles.sel_section}>
-                <h3 id="sel-section-recording">{t('section.recording')}</h3>
-                <CheckboxField
-                    ref={refOf('enabled')}
-                    name="enabled"
-                    label={textOf('enabled', 'label')}
-                    hint={textOf('enabled', 'hint')}
-                    checked={form.enabled}
-                    onChange={handleChange}
-                />
-                <CheckboxField
-                    ref={refOf('logFailedLoginName')}
-                    name="logFailedLoginName"
-                    label={textOf('logFailedLoginName', 'label')}
-                    hint={textOf('logFailedLoginName', 'hint')}
-                    checked={form.logFailedLoginName}
-                    onChange={handleChange}
-                />
-            </section>
-
-            <section aria-labelledby="sel-section-files" className={styles.sel_section}>
-                <h3 id="sel-section-files">{t('section.files')}</h3>
-                <dl className={styles.sel_facts}>
-                    <dt>{t('file.path')}</dt>
-                    <dd data-sel-role="log-file">{settings.logFile || t('file.unknown')}</dd>
-                    <dt>{t('file.permissions')}</dt>
-                    <dd>
-                        <span data-sel-role="file-permissions">{settings.filePermissions}</span>
-                        {access && <span className={styles.sel_factNote} data-sel-role="file-access">{t(`file.access.${access}`)}</span>}
-                    </dd>
-                </dl>
-                <p className={styles.sel_hint}>{t('file.note')}</p>
-                {NUMBER_KEYS.map(name => (
-                    <TextField
-                        key={name}
-                        ref={refOf(name)}
-                        isRequired
-                        name={name}
-                        label={textOf(name, 'label')}
-                        hint={textOf(name, 'hint')}
-                        value={form[name]}
-                        error={errorOf(name)}
-                        inputMode="numeric"
-                        onChange={handleChange}
-                    />
-                ))}
-            </section>
-
-            <section aria-labelledby="sel-section-source" className={styles.sel_section}>
-                <h3 id="sel-section-source">{t('section.source')}</h3>
-                <TextField
-                    ref={refOf('clientIpHeader')}
-                    name="clientIpHeader"
-                    label={textOf('clientIpHeader', 'label')}
-                    hint={textOf('clientIpHeader', 'hint')}
-                    value={form.clientIpHeader}
-                    error={errorOf('clientIpHeader')}
-                    onChange={handleChange}
-                />
-                <ListField
-                    ref={refOf('trustedProxies')}
-                    name="trustedProxies"
-                    label={textOf('trustedProxies', 'label')}
-                    hint={textOf('trustedProxies', 'hint')}
-                    value={form.trustedProxies}
-                    error={errorOf('trustedProxies')}
-                    onChange={handleChange}
-                />
-            </section>
-
-            <section aria-labelledby="sel-section-requests" className={styles.sel_section}>
-                <h3 id="sel-section-requests">{t('section.requests')}</h3>
-                <ListField
-                    ref={refOf('watchedRequests')}
-                    name="watchedRequests"
-                    label={textOf('watchedRequests', 'label')}
-                    hint={textOf('watchedRequests', 'hint')}
-                    value={form.watchedRequests}
-                    error={errorOf('watchedRequests')}
-                    onChange={handleChange}
-                />
-            </section>
+            <SettingsFields
+                settings={settings}
+                form={form}
+                limits={limits}
+                errors={errors}
+                refOf={refOf}
+                onChange={handleChange}
+            />
 
             <div className={styles.sel_footer}>
                 <div role="status" data-sel-role="status">
@@ -276,38 +198,12 @@ export const SettingsForm = ({settings, onSaved}) => {
                     )}
                 </div>
                 {isConfirming && (
-                    <div
-                        role="group"
-                        aria-labelledby="sel-confirm-title"
-                        className={`${styles.sel_alert} ${styles['sel_alert--warning']}`}
-                        data-sel-role="confirm"
-                    >
-                        <p id="sel-confirm-title" className={styles.sel_confirmTitle}>{t('confirm.title')}</p>
-                        <div id="sel-confirm-text">
-                            {risks.map(risk => <p key={risk} data-sel-role={`confirm-${risk}`}>{t(`confirm.${risk}`)}</p>)}
-                        </div>
-                        <div className={styles.sel_actions}>
-                            <button
-                                ref={refOf('confirm-cancel')}
-                                type="button"
-                                className={styles.sel_button}
-                                aria-describedby="sel-confirm-title sel-confirm-text"
-                                data-sel-role="confirm-cancel"
-                                onClick={handleCancel}
-                            >
-                                {t('confirm.cancel')}
-                            </button>
-                            <button
-                                type="button"
-                                className={`${styles.sel_button} ${styles['sel_button--danger']}`}
-                                aria-describedby="sel-confirm-text"
-                                data-sel-role="confirm-save"
-                                onClick={handleConfirm}
-                            >
-                                {t('confirm.confirm')}
-                            </button>
-                        </div>
-                    </div>
+                    <ConfirmQuestion
+                        risks={risks}
+                        cancelRef={refOf('confirm-cancel')}
+                        onCancel={handleCancel}
+                        onConfirm={handleConfirm}
+                    />
                 )}
                 {/* The two buttons stay in the page and keep the focus: aria-disabled says when one does nothing. */}
                 <div className={styles.sel_actions} hidden={isConfirming}>
