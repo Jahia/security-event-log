@@ -722,7 +722,7 @@ that the module could not link to an HTTP request: examine it.
 
 The unit tests run with `mvn test`, with a Java 11 JDK. They are 322 tests, and JaCoCo reports a
 line coverage of 96.6 %. The same command runs the 67 tests of the administration screen with
-Vitest, which reports a line coverage of 99.5 %.
+Vitest, which reports a line coverage of 99.6 %.
 
 The folder `tests` contains an end-to-end suite of 48 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
