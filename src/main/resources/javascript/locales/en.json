@@ -1,0 +1,85 @@
+{
+  "label": {
+    "menu_entry": "Security event log",
+    "title": "Security event log",
+    "description": "The module writes one line for each security event of this server, in a file that your SIEM collects. Use this screen to change its settings. Each change is recorded in the log, with your user name.",
+    "loading": "The settings are loading.",
+    "save": "Save",
+    "saving": "Saving…",
+    "reset": "Undo my changes"
+  },
+  "status": {
+    "saved": "The settings are saved.",
+    "unchanged": "The settings already hold these values. Nothing changed.",
+    "invalid": "Some values are not valid. The settings are not saved.",
+    "saveError": "The settings are not saved. Read the log of Jahia, then try again.",
+    "loadError": "The settings cannot be read. Make sure that your account has the role Security Event Log administrator, then load the page again."
+  },
+  "warning": {
+    "invalidKeys": "The stored configuration holds a value that is not valid for: {{keys}}. The module uses the default value, or ignores the entry. Save this form to store valid values."
+  },
+  "section": {
+    "recording": "Record",
+    "files": "Log files",
+    "source": "Client address",
+    "requests": "Recorded requests"
+  },
+  "field": {
+    "enabled": {
+      "label": "Record the security events",
+      "hint": "When this box is not checked, the module records no event."
+    },
+    "logFailedLoginName": {
+      "label": "Record the user name of a failed login",
+      "hint": "Clear this box if your users sometimes type a password in the user name field."
+    },
+    "maxFileSizeMb": {
+      "label": "Largest size of the active file, in megabytes",
+      "hint": "The module starts a new file when the active file reaches this size, and when the UTC day changes. From {{min}} to {{max}}."
+    },
+    "retentionDays": {
+      "label": "Days that an old file is kept",
+      "hint": "The module deletes an old file after this number of days. The value 0 sets no limit of age. From {{min}} to {{max}}."
+    },
+    "maxTotalSizeMb": {
+      "label": "Largest total size of the old files, in megabytes",
+      "hint": "When the old files are larger, the module deletes the oldest ones. The value 0 sets no limit of size: failed logins can then fill the disk. From {{min}} to {{max}}."
+    },
+    "queueSize": {
+      "label": "Events that can wait for the disk",
+      "hint": "When more events wait, the module loses the new ones and reports their number in the log. From {{min}} to {{max}}."
+    },
+    "clientIpHeader": {
+      "label": "Header that gives the client address",
+      "hint": "The header of your reverse proxy, for example X-Forwarded-For. The module reads it only on a connection from a trusted proxy. Leave it empty to use the address of the connection."
+    },
+    "trustedProxies": {
+      "label": "Trusted proxies",
+      "hint": "The addresses or CIDR ranges of your reverse proxies, one on each line. For example 10.0.0.0/8 or 192.168.1.10."
+    },
+    "watchedRequests": {
+      "label": "Requests to record",
+      "hint": "One rule on each line, written EVENT_TYPE:METHOD:/path. The method * matches every method. A rule can end with ?name=value to record only the requests that have this value of this parameter. Leave the field empty to record no request."
+    }
+  },
+  "file": {
+    "path": "Active file on this server",
+    "unknown": "Not known: the module has no folder for its file.",
+    "permissions": "Permissions of the files",
+    "note": "The folder, the name and the permissions of the file do not change on this screen. Change them in the file org.jahia.community.securityeventlog.cfg, in the karaf/etc folder of Jahia. In a cluster, each server writes its own file."
+  },
+  "confirm": {
+    "title": "Stop the record of security events?",
+    "text": "After this change, the module records no event and your SIEM receives nothing from this server. The log keeps one last event, which names you and this change.",
+    "confirm": "Stop the record",
+    "cancel": "Keep the record on"
+  },
+  "error": {
+    "number": "Type a whole number from {{min}} to {{max}}.",
+    "clientIpHeader": "Type a header name of 64 characters at most, with letters, digits and hyphens only.",
+    "trustedProxies": "The list of the trusted proxies is not valid. It holds 100 entries at most.",
+    "trustedProxiesItem": "The entry “{{item}}” is not an address or a CIDR range.",
+    "watchedRequests": "The list of the rules is not valid. It holds 100 rules at most, and a rule has 512 characters at most.",
+    "watchedRequestsItem": "The rule “{{item}}” is not written EVENT_TYPE:METHOD:/path. The event type holds capital letters, digits and underscores, and the path starts with a slash."
+  }
+}

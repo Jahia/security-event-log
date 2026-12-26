@@ -7,3 +7,14 @@ target/
 .project
 .classpath
 .DS_Store
+
+# The front-end build: Node and Yarn that Maven installs, the packages and the Vite output
+node/
+node_modules/
+.yarn/
+**/install-state.gz
+src/main/resources/javascript/apps/
+coverage/
+yarn-error.log
+# The cache of the Module Federation build
+.__*

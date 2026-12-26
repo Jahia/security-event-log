@@ -1,0 +1,279 @@
+/*
+ * The styles of the settings screen. The targets are the ones of WCAG 2.2 level AAA:
+ * text at 7:1 or more on its background (1.4.6), controls and focus rings at 3:1 or more (1.4.11,
+ * 2.4.13), targets of 44 px or more (2.5.5), lines of 80 characters at most (1.4.8).
+ * Each colour pair gives its contrast ratio.
+ */
+
+.sel_container {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 880px;
+    padding: 24px 32px 48px;
+    overflow-y: auto;
+    color: #1f1f1f; /* 16.5:1 on #fff */
+    font-size: 1rem;
+    line-height: 1.5;
+}
+
+.sel_title {
+    margin: 0 0 8px;
+    font-size: 1.5rem;
+    font-weight: 600;
+}
+
+.sel_description {
+    max-width: 80ch;
+    margin: 0 0 24px;
+    color: #3d3d3d; /* 10.7:1 on #fff */
+}
+
+.sel_loading {
+    margin: 0;
+    padding: 24px 0;
+    color: #3d3d3d; /* 10.7:1 on #fff */
+}
+
+.sel_form {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.sel_section {
+    padding: 16px 20px 20px;
+    border: 1px solid #6b6b6b; /* 5.3:1 on #fff */
+    border-radius: 4px;
+    background-color: #fff;
+}
+
+.sel_section h3 {
+    margin: 0 0 16px;
+    font-size: 1.125rem;
+    font-weight: 600;
+}
+
+.sel_field {
+    margin-bottom: 20px;
+}
+
+.sel_field:last-child {
+    margin-bottom: 0;
+}
+
+.sel_label {
+    display: block;
+    font-weight: 600;
+}
+
+.sel_hint {
+    max-width: 80ch;
+    margin: 4px 0 8px;
+    color: #3d3d3d; /* 10.7:1 on #fff */
+    font-size: 0.875rem;
+}
+
+.sel_checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sel_checkbox input {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    accent-color: #00539b; /* 7.7:1 on #fff */
+    cursor: pointer;
+}
+
+.sel_input,
+.sel_textarea {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 640px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid #595959; /* 7:1 on #fff */
+    border-radius: 4px;
+    background-color: #fff;
+    color: #1f1f1f; /* 16.5:1 on #fff */
+    font-size: 1rem;
+    line-height: 1.5;
+}
+
+.sel_input--number {
+    max-width: 200px;
+}
+
+.sel_textarea {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.875rem;
+    resize: vertical;
+}
+
+.sel_input[aria-invalid='true'],
+.sel_textarea[aria-invalid='true'] {
+    border-color: #8a0f0f; /* 9.6:1 on #fff */
+    border-width: 2px;
+}
+
+/* A ring of 3 px, away from the border of the control: 7.7:1 on #fff. */
+.sel_input:focus-visible,
+.sel_textarea:focus-visible,
+.sel_checkbox input:focus-visible {
+    outline: 3px solid #00539b;
+    outline-offset: 2px;
+}
+
+/* The mark before the text says "error" without the colour (1.4.1). */
+.sel_fieldError {
+    min-height: 0;
+    margin: 6px 0 0;
+    color: #8a0f0f; /* 9.6:1 on #fff */
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.sel_fieldError:not(:empty)::before {
+    content: '\26A0\00A0';
+}
+
+.sel_facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 16px;
+    margin: 0 0 8px;
+}
+
+.sel_facts dt {
+    font-weight: 600;
+}
+
+.sel_facts dd {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+
+/* Each kind of message has its own left border and its own colours, so the colour is not the only sign. */
+.sel_alert {
+    max-width: 80ch;
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border: 1px solid transparent;
+    border-left-width: 6px;
+    border-radius: 4px;
+}
+
+.sel_alert p {
+    margin: 0 0 8px;
+}
+
+.sel_alert--success {
+    border-color: #1b5e20;
+    background-color: #e8f5e9;
+    color: #0d3d12; /* 11.3:1 on #e8f5e9 */
+}
+
+.sel_alert--info {
+    border-color: #1a2327;
+    background-color: #eceff1;
+    color: #1a2327; /* 13.9:1 on #eceff1 */
+}
+
+.sel_alert--warning {
+    border-color: #8a4b00;
+    background-color: #fff3e0;
+    color: #4a2500; /* 11.6:1 on #fff3e0 */
+}
+
+.sel_alert--error {
+    border-color: #8a0f0f;
+    background-color: #fdecea;
+    color: #5f0a0a; /* 11.4:1 on #fdecea */
+}
+
+.sel_confirmTitle {
+    font-weight: 600;
+}
+
+.sel_footer {
+    position: static;
+}
+
+.sel_actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+/* A button of 44 px or more. The default one: #1f1f1f on #fff, 16.5:1, with a border at 7:1. */
+.sel_button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 20px;
+    border: 2px solid #595959;
+    border-radius: 4px;
+    background-color: #fff;
+    color: #1f1f1f;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sel_button:hover:not(:disabled) {
+    background-color: #eceff1; /* #1f1f1f on #eceff1: 14.3:1 */
+}
+
+.sel_button--primary {
+    border-color: #00539b;
+    background-color: #00539b;
+    color: #fff; /* 7.7:1 on #00539b */
+}
+
+.sel_button--primary:hover:not(:disabled) {
+    border-color: #003d73;
+    background-color: #003d73; /* #fff on #003d73: 11:1 */
+}
+
+.sel_button--danger {
+    border-color: #8a0f0f;
+    background-color: #8a0f0f;
+    color: #fff; /* 9.6:1 on #8a0f0f */
+}
+
+.sel_button--danger:hover:not(:disabled) {
+    border-color: #5f0a0a;
+    background-color: #5f0a0a; /* #fff on #5f0a0a: 13.6:1 */
+}
+
+/* A button that cannot be used keeps a text at 7:1: #595959 on #fff. The dashed border is the second sign. */
+.sel_button:disabled {
+    border-style: dashed;
+    border-color: #595959;
+    background-color: #fff;
+    color: #595959;
+    cursor: not-allowed;
+}
+
+.sel_button:focus-visible {
+    outline: 3px solid #00539b; /* 7.7:1 on #fff */
+    outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+    .sel_input:focus-visible,
+    .sel_textarea:focus-visible,
+    .sel_checkbox input:focus-visible,
+    .sel_button:focus-visible {
+        outline-color: Highlight;
+    }
+
+    .sel_alert {
+        border-color: CanvasText;
+    }
+}

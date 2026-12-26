@@ -36,11 +36,17 @@
         <jahia.modules.bundle.removeheaders>Jahia-Source-Folders</jahia.modules.bundle.removeheaders>
         <maven.compiler.source>11</maven.compiler.source>
         <maven.compiler.target>11</maven.compiler.target>
-        <sonar.sources>src/main/java,src/main/resources</sonar.sources>
-        <sonar.tests>src/test/java</sonar.tests>
+        <yarn.arguments>build</yarn.arguments>
+        <sonar.sources>src/main/java,src/main/resources,src/javascript</sonar.sources>
+        <sonar.tests>src/test/java,src/javascript</sonar.tests>
+        <!-- The tests of the administration screen are beside its sources. The Vite output is not a source. -->
+        <sonar.test.inclusions>src/test/java/**/*,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/test/**/*</sonar.test.inclusions>
+        <sonar.exclusions>src/main/resources/javascript/apps/**/*,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/test/**/*</sonar.exclusions>
         <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+        <sonar.javascript.lcov.reportPaths>coverage/lcov.info</sonar.javascript.lcov.reportPaths>
         <!-- JaCoCo fills this property; it must exist when JaCoCo is skipped. -->
         <argLine/>
+        <skipTests>false</skipTests>
     </properties>
 
     <repositories>
@@ -104,6 +110,57 @@
 
     <build>
         <plugins>
+            <!-- Builds the administration screen with Vite, and runs its unit tests. The plugin
+                 installs Node in the folder "node". Corepack runs the Yarn version that the
+                 packageManager field of package.json pins. Version 1.x of the plugin runs on Java 11. -->
+            <plugin>
+                <groupId>com.github.eirslett</groupId>
+                <artifactId>frontend-maven-plugin</artifactId>
+                <version>1.15.4</version>
+                <executions>
+                    <execution>
+                        <id>install node and corepack</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>install-node-and-corepack</goal>
+                        </goals>
+                        <configuration>
+                            <nodeVersion>v22.20.0</nodeVersion>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn install</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>corepack</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>yarn install --immutable</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn build</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>corepack</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>yarn ${yarn.arguments}</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn test</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>corepack</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>yarn test:coverage</arguments>
+                            <skip>${skipTests}</skip>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.felix</groupId>
                 <artifactId>maven-bundle-plugin</artifactId>
