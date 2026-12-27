@@ -821,11 +821,11 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 323 tests, and JaCoCo reports a
-line coverage of 96.6 %. The same command runs the 67 tests of the administration screen with
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 391 tests, and JaCoCo reports a
+line coverage of 97.2 %. The same command runs the 67 tests of the administration screen with
 Vitest, which reports a line coverage of 99.6 %.
 
-The folder `tests` contains an end-to-end suite of 48 Cypress tests, which uses the `@jahia/cypress`
+The folder `tests` contains an end-to-end suite of 51 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
 for the event. Eleven of the tests use the administration screen in a browser. Five specs act as a
 user who is not `root`. [`tests/README.md`](tests/README.md) gives the commands.

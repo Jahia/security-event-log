@@ -12,7 +12,12 @@ JCRTemplate.getInstance().doExecuteWithSystemSession { systemSession ->
 def users = JahiaUserManagerService.getInstance()
 def session = JCRSessionFactory.getInstance().getCurrentUserSession("default")
 def user = users.lookupUser(USER, session)
+// Jahia removes a user node only with a system session.
 if (user != null) {
-    users.deleteUser(user.getPath(), session)
-    session.save()
+    def userPath = user.getPath()
+    JCRTemplate.getInstance().doExecuteWithSystemSession { systemSession ->
+        users.deleteUser(userPath, systemSession)
+        systemSession.save()
+        return null
+    }
 }
