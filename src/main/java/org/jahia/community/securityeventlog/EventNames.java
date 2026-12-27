@@ -43,6 +43,8 @@ public final class EventNames {
     public static final String CONTEXT_REQUEST = "request";
     public static final String CONTEXT_BACKGROUND = "background";
 
+    /** The keys of the configuration whose stored value is not valid, or is valid only in part. */
+    public static final String DETAIL_INVALID_KEYS = "invalidKeys";
     /** The event types that start with this text tell the state of the log itself. */
     public static final String LOG_TYPE_PREFIX = "AUDIT_";
     /** The event types that the collectors of this module write. A unit test compares them with the README. */

@@ -214,6 +214,17 @@ public class SettingsTest {
     }
 
     @Test
+    public void refusesARuleWhosePathNoRequestCanHave() {
+        // The container gives a path with no empty, "." or ".." part, and without its ";" parameters.
+        for (String path : List.of("//x", "/a//b", "/./x", "/a/..", "/%2E%2E/x", "/a/%2e", "/x%00", "/x%0A", "/x%5C", "/x;y=1")) {
+            assertNull(path, WatchedRequest.parse("PAGE_CALL:GET:" + path));
+        }
+        for (String path : List.of("/", "/a/", "/a/b.c", "/.well-known/x", "/a/...", "/x%3By")) {
+            assertNotNull(path, WatchedRequest.parse("PAGE_CALL:GET:" + path));
+        }
+    }
+
+    @Test
     public void refusesARuleThatTakesTheTypeOfAnEventOfTheModule() throws IOException {
         // Each type of the tables of the README, but the two types that the default rules give.
         String readme = Files.readString(Path.of("README.md"));

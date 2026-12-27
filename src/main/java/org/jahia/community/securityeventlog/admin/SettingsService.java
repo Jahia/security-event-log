@@ -21,10 +21,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Dictionary;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -263,6 +265,8 @@ public class SettingsService {
                 addValue(event, DETAIL_OLD + key, key, oldSettings);
                 addValue(event, DETAIL_NEW + key, key, newSettings);
             }
+            // The old value of such a key is the one that the module used, and not the one that was stored.
+            event.detailList(EventNames.DETAIL_INVALID_KEYS, oldSettings.getInvalidKeys());
             if (changedKeys.contains(Settings.KEY_WATCHED_REQUESTS)) {
                 event.detailList(DETAIL_CHANGED_CONDITIONS, changedConditions(oldSettings, newSettings));
             }
@@ -292,16 +296,25 @@ public class SettingsService {
         return rules;
     }
 
-    /** @return the new rules that differ from an old rule by the value of their condition only */
+    /** @return the rules, without the values of their conditions, whose values are not the same before and after */
     private static List<String> changedConditions(Settings oldSettings, Settings newSettings) {
-        List<String> oldRules = rulesWithoutValues(oldSettings);
+        Map<String, Set<String>> oldRules = conditionsOfEachRule(oldSettings);
         List<String> changed = new ArrayList<>();
-        for (WatchedRequest rule : newSettings.getWatchedRequests()) {
-            if (!oldSettings.getWatchedRequestTexts().contains(rule.toString()) && oldRules.contains(rule.withoutValue())) {
-                changed.add(rule.withoutValue());
+        conditionsOfEachRule(newSettings).forEach((rule, conditions) -> {
+            if (oldRules.containsKey(rule) && !oldRules.get(rule).equals(conditions)) {
+                changed.add(rule);
             }
-        }
+        });
         return changed;
+    }
+
+    /** Two rules can differ by the value of their condition only: they have the same key here. */
+    private static Map<String, Set<String>> conditionsOfEachRule(Settings settings) {
+        Map<String, Set<String>> rules = new LinkedHashMap<>();
+        for (WatchedRequest rule : settings.getWatchedRequests()) {
+            rules.computeIfAbsent(rule.withoutValue(), key -> new HashSet<>()).add(rule.toString());
+        }
+        return rules;
     }
 
     private String logFileOf(Settings settings) {

@@ -42,6 +42,7 @@ public class ExternalEventHandler implements EventHandler {
     static final int MAX_DETAIL_FIELDS = 20;
     /** The most refused types that the module names in the log of Jahia: a type can be any text. */
     private static final int MAX_NAMED_REFUSALS = 100;
+    private static final int MAX_NAMED_LENGTH = 100;
     static final String DETAIL_IGNORED = "ignoredProperties";
     static final String DETAIL_RECEIVED_AT = "receivedAt";
     static final String DETAIL_OUTCOME_RAW = "outcomeRaw";
@@ -101,10 +102,11 @@ public class ExternalEventHandler implements EventHandler {
     /** The module that posts gets no answer: the count and the log of Jahia tell that its event is not recorded. */
     private void refuse(String eventType) {
         losses.count();
-        if (namedRefusals.size() < MAX_NAMED_REFUSALS && namedRefusals.add(eventType)) {
+        String name = FieldCleaner.cut(eventType, MAX_NAMED_LENGTH);
+        if (namedRefusals.size() < MAX_NAMED_REFUSALS && namedRefusals.add(name)) {
             LOGGER.warn("The security event log refuses the event type {} of another module: a type has 3 to 64 "
                     + "characters, capital letters, digits and '_', and it does not start with {}. Each event of "
-                    + "this type is counted as lost", eventType, EventNames.LOG_TYPE_PREFIX);
+                    + "this type is counted as lost", name, EventNames.LOG_TYPE_PREFIX);
         }
     }
 

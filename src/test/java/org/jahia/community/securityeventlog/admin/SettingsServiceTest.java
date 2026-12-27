@@ -429,6 +429,25 @@ public class SettingsServiceTest {
     }
 
     @Test
+    public void namesAChangedConditionAlsoWhenTheRuleIsThereTwice() {
+        store("watchedRequests", "PAGE_CALL:GET:/a?ref=one, PAGE_CALL:GET:/a?ref=two");
+
+        service.save(SettingsUpdate.builder()
+                .watchedRequests(Arrays.asList("PAGE_CALL:GET:/a?ref=two", "PAGE_CALL:GET:/a?ref=two")).build());
+
+        assertEquals(Collections.singletonList("PAGE_CALL:GET:/a?ref"), log.events.get(0).getDetailLists().get("changedConditions"));
+    }
+
+    @Test
+    public void namesTheKeysWhoseStoredValueWasNotValid() {
+        store("watchedRequests", "LOGIN_SUCCESS:GET:/a, TOOL_CALL:GET:/b");
+
+        service.save(SettingsUpdate.builder().watchedRequests(Collections.singletonList("TOOL_CALL:GET:/b2")).build());
+
+        assertEquals(Collections.singletonList("watchedRequests"), log.events.get(0).getDetailLists().get("invalidKeys"));
+    }
+
+    @Test
     public void namesNoChangedConditionWhenEachValueStays() {
         store("watchedRequests", "PAGE_CALL:GET:/a?ref=one, TOOL_CALL:*:/b");
 

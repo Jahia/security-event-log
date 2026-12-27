@@ -556,4 +556,18 @@ public class SecurityEventLogImplTest {
         assertTrue(line, line.contains("\"detail\":{\"count\":\"1\",\"byAge\":\"1\",\"bySize\":\"0\","
                 + "\"oldestDay\":\"2026-12-01\",\"newestDay\":\"2026-12-01\"}"));
     }
+
+    @Test
+    public void namesTheKeysWhoseValueIsNotValidWhenItStarts() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("queueSize", "many", "watchedRequests", "LOGIN_SUCCESS:GET:/x"));
+        log.modified(new HashMap<>());
+        log.deactivate();
+
+        assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
+        assertTrue(lines.get(0), lines.get(0).contains("\"invalidKeys\":["));
+        assertTrue(lines.get(0), lines.get(0).contains("\"queueSize\"") && lines.get(0).contains("\"watchedRequests\""));
+        assertFalse(lines.get(0), lines.get(0).contains("many"));
+        assertFalse(lines.get(1), lines.get(1).contains("invalidKeys"));
+    }
 }

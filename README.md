@@ -163,7 +163,8 @@ Version `2.0` is the format of module version 2.0.0. It changed these parts of v
 
 Module version 2.0.1 adds optional fields and one event type, so the format keeps version `2.0`:
 
-- A `detail` object can have the fields `unusualPlace`, `placeVerified` and `changedConditions`.
+- A `detail` object can have the fields `unusualPlace`, `placeVerified`, `changedConditions` and
+  `invalidKeys`.
 - In `detail.old.watchedRequests` and `detail.new.watchedRequests`, a rule with a condition ends
   with the name of the parameter, without the value.
 - The event of a save writes an empty list as `[]`.
@@ -368,8 +369,12 @@ For each of these keys, `detail.old.<key>` is the value before the save and `det
 the value after it. An empty list is written as `[]`.
 
 A rule of `watchedRequests` with a condition is written without the value of the condition, such as
-`TOOL_CALL:GET:/modules/tools/x.jsp?mode`. When a save changes only that value, the old rule and the
-new rule look the same. The field `detail.changedConditions` then lists the rule.
+`TOOL_CALL:GET:/modules/tools/x.jsp?mode`. The field `detail.changedConditions` lists each rule that
+is in the old list and in the new list with other values of its condition.
+
+The field `detail.invalidKeys` lists the keys whose value in the configuration is not valid, or is
+valid only in part. The event of a start, of a change of the configuration and of a save can have this
+field. The module ignores a rule that is not valid, so `detail.old.watchedRequests` does not show it.
 
 The `outcome` of this event is `success`. If the write then fails, the module records a second
 event with the outcome `failure`. A save that changes no value gives no event.
@@ -515,7 +520,12 @@ You can write a character of the path as a UTF-8 escape, such as `%20` for a spa
 compares the decoded path with the path of the request. The sign `+` is a plus sign, not a space.
 
 The module ignores a rule whose event type is one that it records itself, such as `LOGIN_SUCCESS` or
-a type that starts with `AUDIT_`. The two types of the default rules are the exception.
+a type that starts with `AUDIT_`. The two types of the default rules are the exception. The module
+also ignores a rule whose path no request can have: a path with `//`, `/./`, `/../`, a `;` or a
+control character. The warning in the log of Jahia and the field `detail.invalidKeys` of the event
+`AUDIT_LOG_STARTED` name the key.
+
+Before you upgrade from version 2.0.0, compare your rules with these limits.
 
 The module accepts these values:
 
@@ -677,14 +687,14 @@ The contract of the topic is version 1.1, and it has these rules:
 
 - The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
   with a letter. The module refuses a type that starts with `AUDIT_`. It counts each event of a
-  refused type as lost, and the log of Jahia names the type once.
+  refused type as lost. The log of Jahia names each of the first 100 refused types once.
 - These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
   `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
 - The `outcome` value is `success`, `failure` or `denied`. An event with no `outcome` has the
   outcome `success`. For every other value, the line has the outcome `unknown`, and
   `detail.ignoredProperties` lists `outcome`. When that value is a text, `detail.outcomeRaw` gives
-  its first 64 characters. Version 1.0 of the contract recorded such an event as a success. The
-  module does not test that text for a secret, so never put a secret in `outcome`.
+  its first 64 characters. The module does not test that text for a secret, so never put a secret in
+  `outcome`.
 - The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
   time at which Security Event Log received the event. When the event gives a `timestamp`, the field
   `detail.receivedAt` gives the time of reception. The module ignores a `timestamp` that is not

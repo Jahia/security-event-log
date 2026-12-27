@@ -259,12 +259,13 @@ public class RequestFilter extends AbstractServletFilter {
         }
 
         @Override
+        @SuppressWarnings("java:S1181") // The Error is caught on purpose, and counted: see close().
         public void onComplete(AsyncEvent event) {
             RequestContext ofThread = RequestContext.current();
             RequestContext.restore(context);
             try {
                 record(visit, statusOf(response));
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 losses.lose("the request " + visit.path, e);
             } finally {
                 RequestContext.restore(ofThread);

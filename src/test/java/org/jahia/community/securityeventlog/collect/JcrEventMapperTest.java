@@ -227,6 +227,12 @@ public class JcrEventMapperTest {
     }
 
     @Test
+    public void knowsThePlaceOfANodeWhoseNameHoldsALineSeparator() {
+        assertFalse(single(added("/groups/a\u2028b", "jnt:group")).getDetail().containsKey("unusualPlace"));
+        assertFalse(single(added("/users/ab/a\u0085b", "jnt:user")).getDetail().containsKey("unusualPlace"));
+    }
+
+    @Test
     public void addsNoMarkToANodeThatIsWhereJahiaReadsItsKind() {
         for (SecurityEvent event : Arrays.asList(
                 single(added(BOB, "jnt:user")), single(added("/sites/acme/users/ab/bob", "jnt:user")),

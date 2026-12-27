@@ -75,8 +75,7 @@ public class LoginEventHandler implements EventHandler {
         Object user = event.getProperty("user");
         if (!(user instanceof JahiaUser)) {
             // The core always gives the user. This login has no name to record, so the module counts it.
-            LOGGER.warn("An event on the login topic has no Jahia user: the event is counted as lost");
-            losses.count();
+            losses.lose("an event on the login topic that has no Jahia user", null);
             return;
         }
         JahiaUser jahiaUser = (JahiaUser) user;

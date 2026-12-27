@@ -506,6 +506,17 @@ public class JcrChangeListenerTest {
     }
 
     @Test
+    public void marksAnApiTokenOfAUserNodeThatIsNotWhereJahiaReadsTheUsers() throws RepositoryException {
+        userNode("/sites/acme/contents/root");
+        node("/sites/acme/contents/root/tokens");
+
+        listener.onEvent(events(event(Event.NODE_ADDED, "/sites/acme/contents/root/tokens/ci", "alice", "patnt:token")));
+
+        assertEquals("root", log.single().getTarget());
+        assertEquals("true", log.single().getDetail().get("unusualPlace"));
+    }
+
+    @Test
     public void givesNoOwnerToAnApiTokenThatNoUserHolds() throws RepositoryException {
         for (String path : List.of("/sites", "/sites/acme", "/sites/acme/root", "/sites/acme/root/tokens")) {
             node(path);

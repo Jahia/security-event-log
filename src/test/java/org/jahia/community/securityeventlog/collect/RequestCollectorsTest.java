@@ -334,6 +334,19 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void countsAnAsynchronousRequestThatAnErrorStops() throws IOException, ServletException {
+        org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(broken.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doThrow(new StackOverflowError("test")).when(broken).recordEvent(any());
+        filter.setEventLog(broken);
+
+        startAsync(request("POST", "/modules", "/api/provisioning"), response(200)).onComplete(null);
+
+        verify(broken).recordLoss();
+        assertNull(RequestContext.current());
+    }
+
+    @Test
     public void followsARequestThatStartsAnotherAsynchronousPart() throws IOException, ServletException {
         javax.servlet.AsyncListener listener = startAsync(request("POST", "/modules", "/api/provisioning"), response(200));
         javax.servlet.AsyncContext next = mock(javax.servlet.AsyncContext.class);

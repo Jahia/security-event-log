@@ -301,7 +301,8 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         AsyncLineWriter writer = new AsyncLineWriter(sink, settings.getQueueSize(), this::lossLine, this::addLateLoss);
         state.set(new State(settings, writer));
         release(writer);
-        recordEvent(selfEvent(eventType).build());
+        // Names only: a value that is not valid stays out of the log.
+        recordEvent(selfEvent(eventType).detailList(EventNames.DETAIL_INVALID_KEYS, settings.getInvalidKeys()).build());
         return writer;
     }
 

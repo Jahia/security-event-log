@@ -282,7 +282,8 @@ final class NodeReader {
             mapped.getEvent().target(owner == null ? null : JcrEventMapper.nameOf(owner));
         }
         String usualOwner = JcrEventMapper.parentOf(JcrEventMapper.parentOf(mapped.getNodePath()));
-        if (owner == null ? known : !owner.equals(usualOwner)) {
+        boolean isUsual = owner == null ? !known : owner.equals(usualOwner) && NodePlace.isUsual(JcrEventMapper.Kind.USER, owner);
+        if (!isUsual) {
             mapped.getEvent().detail(JcrEventMapper.DETAIL_UNUSUAL_PLACE, TRUE);
         }
     }

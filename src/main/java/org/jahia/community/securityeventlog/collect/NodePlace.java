@@ -9,8 +9,8 @@ import java.util.regex.Pattern;
  */
 final class NodePlace {
 
-    private static final Pattern BELOW_USERS = Pattern.compile("(?:/sites/[^/]+)?/users/.+");
-    private static final Pattern BELOW_GROUPS = Pattern.compile("(?:/sites/[^/]+)?/groups/.+");
+    private static final Pattern BELOW_USERS = Pattern.compile("(?:/sites/[^/]+)?/users/.+", Pattern.DOTALL);
+    private static final Pattern BELOW_GROUPS = Pattern.compile("(?:/sites/[^/]+)?/groups/.+", Pattern.DOTALL);
     private static final String ROLES_PREFIX = "/roles/";
     private static final String ACL_NAME = "j:acl";
 

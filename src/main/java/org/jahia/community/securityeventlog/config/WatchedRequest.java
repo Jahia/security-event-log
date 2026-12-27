@@ -4,6 +4,7 @@ import org.jahia.community.securityeventlog.EventNames;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,6 +20,8 @@ public final class WatchedRequest {
 
     /** A path in which each percent sign starts an escape of two hexadecimal digits. */
     private static final Pattern ESCAPED_PATH = Pattern.compile("(?:[^%]++|%[0-9A-Fa-f]{2})*+");
+    /** The parts that the container removes from the path of a request. */
+    private static final Set<String> NOT_IN_A_PATH = Set.of("", ".", "..");
     /** What the decoder writes for bytes that are not UTF-8. */
     private static final char NOT_A_CHARACTER = '\uFFFD';
 
@@ -62,7 +65,7 @@ public final class WatchedRequest {
         if (!Settings.isEventType(eventType) || EventNames.isTypeOfTheModule(eventType)) {
             return null;
         }
-        if (method.isEmpty() || !prefix.startsWith("/") || decode(prefix) == null) {
+        if (method.isEmpty() || !isPathOfARequest(prefix)) {
             return null;
         }
         if (condition < 0) {
@@ -82,6 +85,28 @@ public final class WatchedRequest {
             return false;
         }
         return path.equals(decodedPrefix) || path.startsWith(decodedPrefix.endsWith("/") ? decodedPrefix : decodedPrefix + "/");
+    }
+
+    /**
+     * The container gives a path that it cleaned: a rule with another path would look right and
+     * record nothing.
+     *
+     * @return false for a path with an empty, "." or ".." part, a parameter after ";", a backslash, a
+     *         control character or an escape that is not valid
+     */
+    private static boolean isPathOfARequest(String prefix) {
+        String path = prefix.startsWith("/") && prefix.indexOf(';') < 0 ? decode(prefix) : null;
+        if (path == null || path.chars().anyMatch(c -> c == '\\' || Character.isISOControl(c))) {
+            return false;
+        }
+        String[] parts = path.substring(1).split("/", -1);
+        for (int i = 0; i < parts.length; i++) {
+            boolean isAfterTheLastSlash = i == parts.length - 1 && parts[i].isEmpty();
+            if (!isAfterTheLastSlash && NOT_IN_A_PATH.contains(parts[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** @return the path with each %XX escape decoded as UTF-8, or null when an escape is not valid */
