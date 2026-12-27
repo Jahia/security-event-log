@@ -372,6 +372,60 @@ public class JsonTest {
     }
 
     @Test
+    public void cutsATextWhoseEscapesAreTooLongAndNamesTheField() {
+        // One character of this alphabet takes six characters in the line.
+        String line = EventJson.toLine(plainEvent().target("\u6f22".repeat(300)).build(), "id", null);
+
+        assertTrue(line, line.contains("\"target\":\"" + "\\u6f22".repeat(FieldCleaner.MAX_ESCAPED_LENGTH / 6) + "\","));
+        assertTrue(line, line.endsWith("\"truncated\":[\"target\"]}"));
+    }
+
+    @Test
+    public void keepsATextWhoseEscapesFit() {
+        String name = "\u00e9".repeat(FieldCleaner.MAX_ESCAPED_LENGTH / 6);
+
+        String line = EventJson.toLine(plainEvent().target(name).build(), "id", null);
+
+        assertFalse(line, line.contains("truncated"));
+    }
+
+    @Test
+    public void neverCutsACharacterInHalfForTheLengthOfItsEscapes() {
+        // Each of these characters takes twelve characters in the line, in two halves.
+        String line = EventJson.toLine(plainEvent().target("ab" + "\ud83d\ude00".repeat(200)).build(), "id", null);
+
+        assertTrue(line, line.contains("\"target\":\"ab" + "\\ud83d\\ude00".repeat((FieldCleaner.MAX_ESCAPED_LENGTH - 2) / 12) + "\","));
+    }
+
+    @Test
+    public void countsTheEscapesOfAListInItsLimit() {
+        List<String> names = java.util.Collections.nCopies(10, "\u6f22".repeat(100));
+
+        String line = EventJson.toLine(plainEvent().detailList("roles", names).build(), "id", null);
+
+        assertEquals(FieldCleaner.MAX_LIST_LENGTH / 600, line.split("\"(?:\\\\u6f22){100}\"", -1).length - 1);
+        assertTrue(line, line.endsWith("\"truncated\":[\"detail.roles\"]}"));
+    }
+
+    @Test
+    public void keepsTheLargestLineBelowTheLimitThatTheReadmeGives() throws IOException {
+        String text = "\u6f22".repeat(FieldCleaner.MAX_VALUE_LENGTH);
+        SecurityEvent.Builder event = SecurityEvent.builder(text, text, text).timestamp(Instant.EPOCH).outcome(Outcome.FAILURE)
+                .actor(text).effectiveUser(text).target(text).site(text).path(text).sourceIp(text).context(text).reason(text)
+                .sessionRef(text);
+        // The event of another module has 20 detail fields at most, and a list takes more room than a text.
+        for (int i = 0; i < 20; i++) {
+            event.detailList("k".repeat(FieldCleaner.MAX_KEY_LENGTH - 2) + (10 + i),
+                    java.util.Collections.nCopies(FieldCleaner.MAX_LIST_ITEMS, "\"".repeat(FieldCleaner.MAX_LIST_LENGTH / FieldCleaner.MAX_LIST_ITEMS / 2)));
+        }
+
+        int length = EventJson.toLine(event.build(), text, text).length();
+
+        assertTrue("length: " + length, length > 50_000 && length < 64 * 1024);
+        assertTrue(Files.readString(Path.of("README.md")).contains("A line is always shorter than 64 KiB"));
+    }
+
+    @Test
     public void writesAnEmptyArrayForAListThatMustShowThatItIsEmpty() {
         SecurityEvent event = SecurityEvent.builder("T", "c", "s").timestamp(Instant.EPOCH)
                 .detailListOrEmpty("old", List.of()).detailListOrEmpty("new", List.of("a")).build();

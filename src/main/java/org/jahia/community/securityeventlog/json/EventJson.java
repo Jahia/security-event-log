@@ -73,7 +73,7 @@ public final class EventJson {
         if (value == null) {
             return;
         }
-        String kept = FieldCleaner.cut(value, FieldCleaner.MAX_VALUE_LENGTH);
+        String kept = FieldCleaner.cutForLine(value);
         if (kept.length() != value.length()) {
             truncated.add(prefix + name);
         }
@@ -112,8 +112,9 @@ public final class EventJson {
         int length = 0;
         boolean complete = true;
         for (String item : items) {
-            String kept = FieldCleaner.cut(item, FieldCleaner.MAX_VALUE_LENGTH);
-            if (written == FieldCleaner.MAX_LIST_ITEMS || length + kept.length() > FieldCleaner.MAX_LIST_LENGTH) {
+            String kept = FieldCleaner.cutForLine(item);
+            int keptLength = FieldCleaner.lengthInLine(kept);
+            if (written == FieldCleaner.MAX_LIST_ITEMS || length + keptLength > FieldCleaner.MAX_LIST_LENGTH) {
                 complete = false;
                 break;
             }
@@ -123,7 +124,7 @@ public final class EventJson {
             }
             JsonEncoder.appendString(out, kept);
             written++;
-            length += kept.length();
+            length += keptLength;
         }
         out.append(']');
         if (!complete) {

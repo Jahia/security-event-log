@@ -133,10 +133,16 @@ Each line contains only printable ASCII characters. The module writes every othe
 `\uXXXX` escape. A strict JSON parser refuses half of a surrogate pair that has no other half. The
 module writes `\ufffd` in place of such a half.
 
-The module cuts a text at 512 characters. It writes a list of the `detail` object as a JSON array,
-so an item can contain a comma. A list has at most 64 items and at most 2048 characters. When the
-module cuts a text or a list, the `truncated` field names the field. The module adds no mark to a
-value that it cut, because a client could write the same mark in a value of its own.
+The module cuts a text at 512 characters, or earlier when the text takes more than 1024 characters in
+the line. A `\uXXXX` escape takes six characters, so a text in Chinese is cut after 170 characters.
+The module writes a list of the `detail` object as a JSON array, so an item can contain a comma. A
+list has at most 64 items, which take at most 2048 characters in the line.
+
+A line is always shorter than 64 KiB. Set the limit of your log collector to 64 KiB or more, so that
+the collector does not cut a line.
+
+When the module cuts a text or a list, the `truncated` field names the field. The module adds no mark
+to a value that it cut, because a client could write the same mark in a value of its own.
 
 ### The versions of the format
 
@@ -161,6 +167,7 @@ Module version 2.0.1 adds optional fields and one event type, so the format keep
 - In `detail.old.watchedRequests` and `detail.new.watchedRequests`, a rule with a condition ends
   with the name of the parameter, without the value.
 - The event of a save writes an empty list as `[]`.
+- The limits of a text and of a list count each escape with its six characters.
 - A line that records the removal of a member or of an access control entry has
   `detail.principalVerified` set to `false`.
 

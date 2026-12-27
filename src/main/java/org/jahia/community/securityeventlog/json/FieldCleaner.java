@@ -13,9 +13,11 @@ public final class FieldCleaner {
 
     /** The longest value of a field, and the longest item of a list. A longer value is cut. */
     public static final int MAX_VALUE_LENGTH = 512;
+    /** The largest number of characters that the value of a field, or an item of a list, takes in the line with its escapes. */
+    public static final int MAX_ESCAPED_LENGTH = 1024;
     /** The largest number of items that a line keeps of a list. */
     public static final int MAX_LIST_ITEMS = 64;
-    /** The largest number of characters that the items of a list have together in a line. */
+    /** The largest number of characters that the items of a list take together in a line, with their escapes. */
     public static final int MAX_LIST_LENGTH = 2048;
     /** The longest name of a detail field. */
     public static final int MAX_KEY_LENGTH = 64;
@@ -68,12 +70,36 @@ public final class FieldCleaner {
         if (value == null || value.length() <= maxLength) {
             return value;
         }
-        int end = maxLength;
-        // Never cut between the two halves of a character outside the basic plane.
-        if (Character.isHighSurrogate(value.charAt(end - 1))) {
-            end--;
+        return start(value, maxLength);
+    }
+
+    /**
+     * @param value a value, never null
+     * @return the value when a line can hold it whole, else its start. A line holds a value of
+     *         {@link #MAX_VALUE_LENGTH} characters at most, which takes {@link #MAX_ESCAPED_LENGTH}
+     *         characters at most with its escapes.
+     */
+    static String cutForLine(String value) {
+        int length = Math.min(value.length(), MAX_VALUE_LENGTH);
+        int escaped = 0;
+        for (int i = 0; i < length; i++) {
+            escaped += JsonEncoder.escapedLength(value.charAt(i));
+            if (escaped > MAX_ESCAPED_LENGTH) {
+                return start(value, i);
+            }
         }
-        return value.substring(0, end);
+        return cut(value, MAX_VALUE_LENGTH);
+    }
+
+    /** Never cuts between the two halves of a character outside the basic plane. */
+    private static String start(String value, int length) {
+        boolean isInsideACharacter = length > 0 && Character.isHighSurrogate(value.charAt(length - 1));
+        return value.substring(0, isInsideACharacter ? length - 1 : length);
+    }
+
+    /** @return the number of characters that a value takes in a line, with its escapes and without its quotes */
+    static int lengthInLine(String value) {
+        return value.chars().map(c -> JsonEncoder.escapedLength((char) c)).sum();
     }
 
     /**
