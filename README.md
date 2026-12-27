@@ -167,6 +167,7 @@ Module version 2.0.1 adds optional fields and one event type, so the format keep
 - In `detail.old.watchedRequests` and `detail.new.watchedRequests`, a rule with a condition ends
   with the name of the parameter, without the value.
 - The event of a save writes an empty list as `[]`.
+- The event type `AUDIT_LOG_FILES_DELETED` is new.
 - The limits of a text and of a list count each escape with its six characters.
 - A line that records the removal of a member or of an access control entry has
   `detail.principalVerified` set to `false`.
@@ -351,6 +352,12 @@ the request, so the script of a Groovy console call is not in the log.
 | `AUDIT_LOG_SETTINGS_CHANGED` | The configuration of the module changed. | 8.15 Logging |
 | `AUDIT_LOG_SETTINGS_SAVED` | A user saved the settings with [the administration screen](#the-administration-screen) or with its API. | 8.15 Logging |
 | `AUDIT_EVENTS_LOST` | The module lost events. The field `detail.count` gives their number. | 8.15 Logging |
+| `AUDIT_LOG_FILES_DELETED` | The module deleted rotated files, because of their age or of their total size. | 8.15 Logging |
+
+The event `AUDIT_LOG_FILES_DELETED` comes after the first line of the new file. The field
+`detail.count` gives the number of files. The fields `detail.byAge` and `detail.bySize` give the
+number for `retentionDays` and for `maxTotalSizeMb`. The fields `detail.oldestDay` and
+`detail.newestDay` give the first day and the last day that the files held.
 
 The module records an `AUDIT_LOG_SETTINGS_SAVED` event before it writes the configuration. The
 `actor` field is the user who saved. The field `detail.changedKeys` lists the keys that changed.
@@ -613,10 +620,11 @@ changes, and when the file reaches `maxFileSizeMb`. Do not rotate the file with 
 as `logrotate`.
 
 Each failed login adds a line, and a client needs no account to fail a login. For that reason, the
-rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than
-the limit, the module deletes the oldest ones and writes a warning in the log of Jahia. It always
-keeps the newest rotated file, also when this file alone is larger than the limit. Collect the
-file continuously, so that the SIEM has each event before the module deletes its file.
+rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than the
+limit, the module deletes the oldest ones. It then writes a warning in the log of Jahia and an
+`AUDIT_LOG_FILES_DELETED` event in the file. It always keeps the newest rotated file, also when this
+file alone is larger than the limit. Collect the file continuously, so that the SIEM has each event
+before the module deletes its file.
 
 The module does not send events over the network. Use the file collector of your SIEM to read the
 active file, for example Filebeat, the Datadog Agent or the `imfile` module of rsyslog. Configure
@@ -731,8 +739,9 @@ that the module could not link to an HTTP request: examine it.
   names no Jahia user. The count can be higher than the number of lost events.
   When the module cannot read the changes of one save of the repository, it counts each change of
   the save. When the configuration changes, the old writer has 5 seconds to write the lines that
-  wait. The new writer reports the lines that still waited after that time. A line whose write is
-  still blocked one second later is in no count.
+  wait. The new writer reports the lines that still waited after that time. One write can still go on
+  one second later. If it fails, the next loss report includes its event. If the disk never answers,
+  no loss report includes this event, and the log of Jahia has an error about it.
 - **Authorization headers.** Three rejected credentials give no `LOGIN_FAILURE` event. The first
   is a wrong `Basic` password for the user that the session of the request already has: the
   request ends as that user. The module compares the two names without the case of the letters,

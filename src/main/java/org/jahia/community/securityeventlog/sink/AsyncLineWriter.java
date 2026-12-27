@@ -10,6 +10,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -36,11 +37,16 @@ public final class AsyncLineWriter {
     private final BlockingQueue<String> queue;
     private final LineSink sink;
     private final LongFunction<String> lossLine;
+    private final LongConsumer lateLoss;
     private final AtomicLong lost = new AtomicLong();
     /** A plain field: the code that reads and writes it must run when the server has no memory left. */
     private volatile boolean running = true;
     /** True when the time to stop is over: the thread writes no more report, and the caller has the count. */
     private volatile boolean abandoned;
+    /** Guards the count that {@link #stop(long)} gives to its caller. */
+    private final Object handOver = new Object();
+    /** The count that the caller of {@link #stop(long)} has, or -1 before that. */
+    private long handedOver = -1;
     private final Thread thread;
     private final LongSupplier clock;
     private final Runnable errorPause;
@@ -58,6 +64,18 @@ public final class AsyncLineWriter {
         this(sink, queueSize, lossLine, System::currentTimeMillis);
     }
 
+    /**
+     * @param sink      where the lines go
+     * @param queueSize the number of lines that can wait
+     * @param lossLine  builds the line that reports a number of lines that were not written
+     * @param lateLoss  gets the number of events that the thread loses after {@link #stop(long)} gave
+     *                  its count, when a write of a slow disk fails at last
+     */
+    public AsyncLineWriter(LineSink sink, int queueSize, LongFunction<String> lossLine, LongConsumer lateLoss) {
+        this(sink, new ArrayBlockingQueue<>(queueSize), lossLine, System::currentTimeMillis,
+                AsyncLineWriter::pauseAfterError, lateLoss);
+    }
+
     /** For the tests: a clock of their own, in milliseconds. */
     AsyncLineWriter(LineSink sink, int queueSize, LongFunction<String> lossLine, LongSupplier clock) {
         this(sink, new ArrayBlockingQueue<>(queueSize), lossLine, clock, AsyncLineWriter::pauseAfterError);
@@ -66,6 +84,14 @@ public final class AsyncLineWriter {
     /** For the tests: a queue that can fail, and a pause of their own after a failure. */
     AsyncLineWriter(LineSink sink, BlockingQueue<String> queue, LongFunction<String> lossLine, LongSupplier clock,
             Runnable errorPause) {
+        this(sink, queue, lossLine, clock, errorPause, count -> {
+            // Nobody asked for the late losses: the log of Jahia still has their number.
+        });
+    }
+
+    private AsyncLineWriter(LineSink sink, BlockingQueue<String> queue, LongFunction<String> lossLine, LongSupplier clock,
+            Runnable errorPause, LongConsumer lateLoss) {
+        this.lateLoss = lateLoss;
         this.sink = sink;
         this.clock = clock;
         this.queue = queue;
@@ -129,7 +155,9 @@ public final class AsyncLineWriter {
 
     /**
      * Stops the writer: it writes the lines that wait, then closes the sink. When the time is over,
-     * the lines that still wait are lost: the writer counts them, and its file gets no report.
+     * the lines that still wait are lost: the writer counts them, and its file gets no report. The
+     * write that the thread is in can still go on after this method: when it fails later, the thread
+     * gives one more loss to the consumer of the constructor.
      *
      * @param timeoutMillis the longest time to wait for the lines that wait
      * @return the number of events that are lost and that the file of this writer does not report:
@@ -140,6 +168,10 @@ public final class AsyncLineWriter {
         join(timeoutMillis);
         boolean alive = thread.isAlive();
         abandoned = alive;
+        if (alive) {
+            // Before the interrupt: the thread must open no file that the next writer uses.
+            sink.abandon();
+        }
         // Nobody writes the lines that still wait: the thread is late, or it ended, or it never started.
         int waiting = queue.drainTo(new ArrayList<>());
         if (waiting > 0) {
@@ -151,8 +183,22 @@ public final class AsyncLineWriter {
             thread.interrupt();
             // The write that the thread is in ends or fails, and a failure is one more loss to count.
             join(INTERRUPT_GRACE_MILLIS);
+            if (thread.isAlive()) {
+                LOGGER.error("The disk of the security event log does not answer: one write goes on after the stop, "
+                        + "and nothing tells yet whether its event is in the file");
+            }
         }
-        return lost.get();
+        synchronized (handOver) {
+            handedOver = lost.get();
+            return handedOver;
+        }
+    }
+
+    /** @return the number of events that were lost after the caller of {@link #stop(long)} got its count */
+    private long lateLosses() {
+        synchronized (handOver) {
+            return handedOver < 0 ? 0 : lost.get() - handedOver;
+        }
     }
 
     private void join(long millis) {
@@ -222,6 +268,10 @@ public final class AsyncLineWriter {
             if (unreported > 0) {
                 LOGGER.error("The security event log stops with {} lost event(s) that its file does not report: "
                         + "the next start of the log reports them", unreported);
+            }
+            long late = lateLosses();
+            if (late > 0) {
+                lateLoss.accept(late);
             }
         } finally {
             sink.close();

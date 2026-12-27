@@ -493,4 +493,67 @@ public class SecurityEventLogImplTest {
         assertEquals(lines.toString(), 1, lossLines().size());
         assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"3\""));
     }
+
+    @Test
+    public void reportsInTheNextFileAWriteThatFailsAfterTheChangeOfTheSettings() throws InterruptedException {
+        CountDownLatch disk = new CountDownLatch(1);
+        CountDownLatch over = new CountDownLatch(1);
+        LineSink stuck = new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                boolean answered = false;
+                while (!answered) {
+                    try {
+                        answered = disk.await(20, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        // A file system call can ignore the interrupt.
+                    }
+                }
+                throw new IOException("test: the write failed at last");
+            }
+
+            @Override
+            public void close() {
+                over.countDown();
+            }
+        };
+        AtomicInteger sinks = new AtomicInteger();
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> sinks.incrementAndGet() == 1 ? stuck : memory, 1);
+        log.activate(new HashMap<>());
+
+        log.modified(Map.of("queueSize", "500"));
+        disk.countDown();
+        assertTrue(over.await(5, TimeUnit.SECONDS));
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        synchronized (lines) {
+            while (lossLines().isEmpty() && System.nanoTime() < end) {
+                lines.wait(50);
+            }
+        }
+        log.deactivate();
+
+        assertEquals(lines.toString(), 1, lossLines().size());
+        assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"1\""));
+    }
+
+    @Test
+    public void recordsTheFilesThatTheCleanupDeletes() throws IOException {
+        java.nio.file.Path directory = folder.getRoot().toPath();
+        java.nio.file.Files.write(directory.resolve("security-events-2026-12-01.1.log"), List.of("old"));
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, null);
+        log.activate(Map.of("directory", directory.toString(), "retentionDays", "7"));
+        log.deactivate();
+        clock.set("2026-12-24T10:00:00Z");
+
+        log.activate(Map.of("directory", directory.toString(), "retentionDays", "7"));
+        log.deactivate();
+
+        List<String> file = java.nio.file.Files.readAllLines(directory.resolve("security-events.log"));
+        assertEquals(file.toString(), 3, file.size());
+        String line = file.get(1);
+        assertTrue(line, line.contains("\"eventType\":\"AUDIT_LOG_FILES_DELETED\",\"category\":\"audit-log\",\"outcome\":\"success\""));
+        assertTrue(line, line.contains("\"context\":\"background\""));
+        assertTrue(line, line.contains("\"detail\":{\"count\":\"1\",\"byAge\":\"1\",\"bySize\":\"0\","
+                + "\"oldestDay\":\"2026-12-01\",\"newestDay\":\"2026-12-01\"}"));
+    }
 }

@@ -39,6 +39,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     static final String EVENT_STOPPED = "AUDIT_LOG_STOPPED";
     static final String EVENT_SETTINGS_CHANGED = "AUDIT_LOG_SETTINGS_CHANGED";
     static final String EVENT_LOST = "AUDIT_EVENTS_LOST";
+    static final String EVENT_FILES_DELETED = "AUDIT_LOG_FILES_DELETED";
 
     /** The most events about the log itself that wait while the configuration turns the log off. */
     static final int MAX_HELD_LINES = 16;
@@ -46,6 +47,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityEventLogImpl.class);
     private static final long STOP_TIMEOUT_MILLIS = 5_000;
     private static final long BUILD_ERROR_LOG_INTERVAL_MILLIS = 60_000;
+    private static final String DETAIL_COUNT = "count";
     private static final String NODE_PROPERTY = "cluster.node.serverId";
     private static final String LOG_DIR_PROPERTY = "jahia.log.dir";
 
@@ -65,6 +67,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     private final Deque<String> heldLines = new ArrayDeque<>();
     private final Clock clock;
     private final Function<Settings, LineSink> sinkFactory;
+    private final long stopTimeoutMillis;
 
     /** The constructor that OSGi uses. */
     public SecurityEventLogImpl() {
@@ -73,6 +76,12 @@ public class SecurityEventLogImpl implements SecurityEventLog {
 
     /** For the tests: a clock and a sink of their own. */
     SecurityEventLogImpl(Clock clock, Function<Settings, LineSink> sinkFactory) {
+        this(clock, sinkFactory, STOP_TIMEOUT_MILLIS);
+    }
+
+    /** For the tests: also a time to stop of their own. */
+    SecurityEventLogImpl(Clock clock, Function<Settings, LineSink> sinkFactory, long stopTimeoutMillis) {
+        this.stopTimeoutMillis = stopTimeoutMillis;
         this.clock = clock;
         this.sinkFactory = sinkFactory == null ? this::fileSink : sinkFactory;
     }
@@ -137,7 +146,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
                 lifecycle.writeLock().unlock();
                 // Also when the new writer cannot be built: the old thread and its file must not stay.
                 if (old != null) {
-                    unreportedLoss.addAndGet(old.stop(STOP_TIMEOUT_MILLIS));
+                    unreportedLoss.addAndGet(old.stop(stopTimeoutMillis));
                 }
             }
             if (fresh != null) {
@@ -234,6 +243,21 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         }
     }
 
+    /** A writer that stopped lost events after it gave its count: the writer of now reports them, or the next one. */
+    private void addLateLoss(long count) {
+        lifecycle.readLock().lock();
+        try {
+            AsyncLineWriter writer = state.get().writer;
+            if (writer == null) {
+                unreportedLoss.addAndGet(count);
+            } else {
+                writer.countLost(count);
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
     /** An event whose line cannot be built is counted as lost: the failure never goes to the caller. */
     private void offer(AsyncLineWriter writer, SecurityEvent event) {
         try {
@@ -274,7 +298,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
             state.set(State.stopped(settings));
             return null;
         }
-        AsyncLineWriter writer = new AsyncLineWriter(sink, settings.getQueueSize(), this::lossLine);
+        AsyncLineWriter writer = new AsyncLineWriter(sink, settings.getQueueSize(), this::lossLine, this::addLateLoss);
         state.set(new State(settings, writer));
         release(writer);
         recordEvent(selfEvent(eventType).build());
@@ -305,16 +329,26 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         LOGGER.info("The security event log writes to {}", path.resolve(settings.getFileName()));
         FilePolicy policy = new FilePolicy(settings.getMaxFileSizeBytes(), settings.getRetentionDays(),
                 settings.getMaxTotalSizeBytes(), settings.getFilePermissions());
-        return new RollingFileSink(path, settings.getFileName(), policy, clock);
+        return new RollingFileSink(path, settings.getFileName(), policy, clock, this::deletionLine);
     }
 
     private String lossLine(long count) {
-        SecurityEvent event = selfEvent(EVENT_LOST).outcome(Outcome.FAILURE)
-                .timestamp(clock.instant())
-                .context(EventNames.CONTEXT_BACKGROUND)
-                .detail("count", Long.toString(count))
-                .build();
-        return EventJson.toLine(event, UUID.randomUUID().toString(), nodeName());
+        return writerLine(selfEvent(EVENT_LOST).outcome(Outcome.FAILURE).detail(DETAIL_COUNT, Long.toString(count)));
+    }
+
+    private String deletionLine(DeletedFiles deleted) {
+        return writerLine(selfEvent(EVENT_FILES_DELETED).outcome(Outcome.SUCCESS)
+                .detail(DETAIL_COUNT, Integer.toString(deleted.count()))
+                .detail("byAge", Integer.toString(deleted.getByAge()))
+                .detail("bySize", Integer.toString(deleted.getBySize()))
+                .detail("oldestDay", deleted.getOldestDay().toString())
+                .detail("newestDay", deleted.getNewestDay().toString()));
+    }
+
+    /** @return the line of an event that the writer thread itself reports: it has no request and no user */
+    private String writerLine(SecurityEvent.Builder event) {
+        SecurityEvent complete = event.timestamp(clock.instant()).context(EventNames.CONTEXT_BACKGROUND).build();
+        return EventJson.toLine(complete, UUID.randomUUID().toString(), nodeName());
     }
 
     private static SecurityEvent.Builder selfEvent(String eventType) {

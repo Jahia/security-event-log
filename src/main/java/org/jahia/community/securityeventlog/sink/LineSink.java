@@ -13,6 +13,15 @@ public interface LineSink {
      */
     void write(String line) throws IOException;
 
+    /**
+     * Tells the sink that its writer left it while a write goes on, and that another sink can use the
+     * same file. The write that goes on can end. From now on, each other write fails and touches no
+     * file. Another thread than the one that writes calls this method.
+     */
+    default void abandon() {
+        // A sink that shares nothing with the next one has nothing to do.
+    }
+
     /** Releases the sink. A failure to close is not reported. */
     void close();
 }

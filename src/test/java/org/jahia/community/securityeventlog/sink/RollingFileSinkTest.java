@@ -274,6 +274,102 @@ public class RollingFileSinkTest {
         assertTrue(names.contains("other-2026-01-01.1.log"));
     }
 
+    private RollingFileSink reportingSink(FilePolicy policy) {
+        return new RollingFileSink(auditFolder(), "security-events.log", policy, clock, deleted -> "deleted " + deleted.count()
+                + " age " + deleted.getByAge() + " size " + deleted.getBySize() + " " + deleted.getOldestDay() + " " + deleted.getNewestDay());
+    }
+
+    private void archive(String dayAndNumber, String line) throws IOException {
+        Files.createDirectories(auditFolder());
+        Files.write(auditFolder().resolve("security-events-" + dayAndNumber + ".log"), List.of(line));
+    }
+
+    @Test
+    public void reportsTheFilesThatItDeletedInTheFileThatFollows() throws IOException {
+        archive("2026-12-01.1", "too-old");
+        archive("2026-12-02.1", "too-old");
+        archive("2026-12-20.1", "too-much");
+        archive("2026-12-21.1", "too-much");
+        // The files older than 7 days go, then the oldest ones over 6 bytes in all.
+        RollingFileSink sink = reportingSink(new FilePolicy(5, 7, 6, FilePolicy.OWNER_ONLY));
+
+        sink.write("FIRST");
+        assertEquals(List.of("FIRST"), Files.readAllLines(sink.activeFile()));
+        sink.write("SECOND");
+        sink.close();
+
+        assertEquals(List.of("SECOND", "deleted 4 age 2 size 2 2026-12-01 2026-12-21"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void neverDeletesAFileWhoseNameHoldsNoRealDay() throws IOException {
+        archive("2026-99-98.1", "not ours");
+        archive("2026-99-99.1", "not ours");
+        RollingFileSink sink = reportingSink(new FilePolicy(5, 0, 1, FilePolicy.OWNER_ONLY));
+
+        sink.write("FIRST");
+        sink.write("SECOND");
+        sink.close();
+
+        assertTrue(fileNames().toString(), fileNames().containsAll(
+                List.of("security-events-2026-99-98.1.log", "security-events-2026-99-99.1.log")));
+        assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void reportsNothingWhenARotationDeletesNoFile() throws IOException {
+        RollingFileSink sink = reportingSink(new FilePolicy(5, 7, 0, FilePolicy.OWNER_ONLY));
+
+        sink.write("FIRST");
+        sink.write("SECOND");
+        sink.close();
+
+        assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void triesTheReportAgainAfterTheNextLineWhenItFails() throws IOException {
+        archive("2026-12-01.1", "too-old");
+        AtomicInteger reports = new AtomicInteger();
+        RollingFileSink sink = new RollingFileSink(auditFolder(), "security-events.log",
+                new FilePolicy(100, 7, 0, FilePolicy.OWNER_ONLY), clock, deleted -> {
+                    if (reports.incrementAndGet() == 1) {
+                        throw new IllegalStateException("test");
+                    }
+                    return "deleted " + deleted.count();
+                });
+        sink.write("FIRST");
+        clock.set("2026-12-24T10:00:00Z");
+
+        // The line itself is in the file: the failure of the report is no failure of the line.
+        sink.write("SECOND");
+        assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+        sink.write("THIRD");
+        sink.write("FOURTH");
+        sink.close();
+
+        assertEquals(List.of("SECOND", "THIRD", "deleted 1", "FOURTH"), Files.readAllLines(sink.activeFile()));
+    }
+
+    @Test
+    public void touchesNoFileAfterItsWriterLeftIt() throws IOException {
+        RollingFileSink sink = sink(5, 7);
+        sink.write("FIRST");
+
+        sink.abandon();
+
+        for (int i = 0; i < 2; i++) {
+            try {
+                sink.write("SECOND");
+                org.junit.Assert.fail("The file belongs to the next writer");
+            } catch (IOException expected) {
+                sink.close();
+            }
+        }
+        assertEquals(List.of("security-events.log"), fileNames());
+        assertEquals(List.of("FIRST"), Files.readAllLines(sink.activeFile()));
+    }
+
     @Test
     public void writesTheLineOfARotationWhenAnOldArchiveCannotBeDeleted() throws IOException {
         Files.createDirectories(auditFolder());
@@ -384,7 +480,7 @@ public class RollingFileSinkTest {
             return listings.incrementAndGet() < 2 ? real : unreadable(real);
         };
         RollingFileSink sink = new RollingFileSink(auditFolder(), "security-events.log",
-                new FilePolicy(5, 7, 0, FilePolicy.OWNER_ONLY), clock, failsAtTheSecondRead);
+                new FilePolicy(5, 7, 0, FilePolicy.OWNER_ONLY), clock, null, failsAtTheSecondRead);
 
         sink.write("FIRST");
         sink.write("SECOND");
