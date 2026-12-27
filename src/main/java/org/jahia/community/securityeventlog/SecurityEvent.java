@@ -269,6 +269,19 @@ public final class SecurityEvent {
          * out. The list replaces a value of the same name.
          */
         public Builder detailList(String key, Collection<String> values) {
+            return putList(key, values, false);
+        }
+
+        /**
+         * Adds a list of texts as {@link #detailList(String, Collection)} does, and keeps a list with no
+         * item: the line then gives an empty array. Use it when an empty list says something, for
+         * example the new value of a setting. A null list is left out.
+         */
+        public Builder detailListOrEmpty(String key, Collection<String> values) {
+            return putList(key, values, true);
+        }
+
+        private Builder putList(String key, Collection<String> values, boolean keepsEmpty) {
             if (key == null || values == null) {
                 return this;
             }
@@ -278,7 +291,7 @@ public final class SecurityEvent {
                     items.add(value);
                 }
             }
-            if (!items.isEmpty()) {
+            if (keepsEmpty || !items.isEmpty()) {
                 detail.remove(key);
                 detailLists.put(key, Collections.unmodifiableList(items));
             }

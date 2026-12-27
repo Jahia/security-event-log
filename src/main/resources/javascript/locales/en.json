@@ -64,7 +64,7 @@
     },
     "watchedRequests": {
       "label": "Requests to record",
-      "hint": "One rule on each line, written NAME:METHOD:/path. NAME is the event type that the log gives to the request: choose it, with capital letters, digits and underscores. METHOD is an HTTP method such as POST, or * for every method. For example: PROVISIONING_API_CALL:POST:/modules/api/provisioning. A rule can end with ?name=value to record only the requests that have this value of this parameter. Leave the field empty to record no request."
+      "hint": "One rule on each line, written NAME:METHOD:/path. NAME is the event type that the log gives to the request: choose it, with capital letters, digits and underscores. METHOD is an HTTP method such as POST, or * for every method. For example: PROVISIONING_API_CALL:POST:/modules/api/provisioning. A rule can end with ?name=value to record only the requests that have this value of this parameter. When you change a rule, the log shows it without this value. Leave the field empty to record no request."
     }
   },
   "file": {
@@ -96,9 +96,9 @@
     "trustedProxiesItem_one": "This entry is not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8. A range cannot be wider than /8, or /16 for IPv6.",
     "trustedProxiesItem_other": "These {{count}} entries are not an address or a range of addresses: {{items}}. Type an address such as 192.168.1.10 or a range such as 10.0.0.0/8. A range cannot be wider than /8, or /16 for IPv6.",
     "watchedRequests": "The list is too long. Keep 64 rules at most, 512 characters at most in a rule, and 2048 characters at most in the whole list.",
-    "watchedRequestsItem": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only.",
-    "watchedRequestsItem_plural": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only.",
-    "watchedRequestsItem_one": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only.",
-    "watchedRequestsItem_other": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and does not start with AUDIT_. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only."
+    "watchedRequestsItem": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and it is not the name of an event that the module itself records, such as LOGIN_SUCCESS. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only. Each % starts an escape of two hexadecimal digits, such as %20.",
+    "watchedRequestsItem_plural": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and it is not the name of an event that the module itself records, such as LOGIN_SUCCESS. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only. Each % starts an escape of two hexadecimal digits, such as %20.",
+    "watchedRequestsItem_one": "This rule is not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and it is not the name of an event that the module itself records, such as LOGIN_SUCCESS. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only. Each % starts an escape of two hexadecimal digits, such as %20.",
+    "watchedRequestsItem_other": "These {{count}} rules are not written NAME:METHOD:/path: {{items}}. The name holds capital letters, digits and underscores, and it is not the name of an event that the module itself records, such as LOGIN_SUCCESS. The path starts with a slash and holds letters, digits and the signs . _ ~ / % - only. Each % starts an escape of two hexadecimal digits, such as %20."
   }
 }

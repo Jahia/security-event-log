@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -368,6 +369,16 @@ public class JsonTest {
         SecurityEvent event = plainEvent().detailList("roles", java.util.List.of()).detailList("properties", null).build();
 
         assertEquals("", lineAfterTheSource(event).replace("}", ""));
+    }
+
+    @Test
+    public void writesAnEmptyArrayForAListThatMustShowThatItIsEmpty() {
+        SecurityEvent event = SecurityEvent.builder("T", "c", "s").timestamp(Instant.EPOCH)
+                .detailListOrEmpty("old", List.of()).detailListOrEmpty("new", List.of("a")).build();
+
+        String line = EventJson.toLine(event, "id", null);
+
+        assertTrue(line, line.endsWith("\"detail\":{\"old\":[],\"new\":[\"a\"]}}"));
     }
 
     @Test

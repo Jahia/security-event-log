@@ -348,7 +348,8 @@ public final class Settings {
             for (String item : items(value)) {
                 WatchedRequest rule = WatchedRequest.parse(item);
                 if (rule == null) {
-                    warn(key, " holds a rule that is not EVENT_TYPE:METHOD:/path: the rule is ignored");
+                    warn(key, " holds a rule that is not EVENT_TYPE:METHOD:/path, or that takes the type of an event of the module: "
+                            + "the rule is ignored");
                 } else {
                     rules.add(rule);
                 }

@@ -6,6 +6,7 @@ import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.config.Settings;
+import org.jahia.community.securityeventlog.config.WatchedRequest;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.component.annotations.Component;
@@ -40,11 +41,15 @@ public class SettingsService {
     static final String DETAIL_CHANGED_KEYS = "changedKeys";
     static final String DETAIL_OLD = "old.";
     static final String DETAIL_NEW = "new.";
+    /** The rules whose condition got another value: the line gives no value of a condition. */
+    static final String DETAIL_CHANGED_CONDITIONS = "changedConditions";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SettingsService.class);
     private static final String LOG_DIR_PROPERTY = "jahia.log.dir";
     /** Any bundle may own the configuration: the module must not bind it to the bundle that first reads it. */
     private static final String ANY_LOCATION = "?";
+    /** The tries of a save while something else changes the configuration. */
+    private static final int MAX_ATTEMPTS = 3;
 
     private ConfigurationAdmin configurationAdmin;
     private SecurityEventLog eventLog;
@@ -96,7 +101,8 @@ public class SettingsService {
 
     /**
      * Stores the values of an update. The service refuses the whole update when one value is not
-     * valid, and it writes nothing when no value changes.
+     * valid, and it writes nothing when no value changes. When the configuration changes during the
+     * save, for example with its file, the service starts again from the new configuration.
      *
      * @param update the values to store
      * @return what the save did; never null
@@ -108,15 +114,32 @@ public class SettingsService {
         if (!errors.isEmpty()) {
             return SaveResult.refused(errors);
         }
-        Map<String, Object> before;
-        Configuration configuration;
         try {
-            configuration = configurationAdmin.getConfiguration(Settings.PID, ANY_LOCATION);
-            before = toMap(configuration.getProperties());
+            for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+                SaveResult result = trySave(update);
+                if (result != null) {
+                    return result;
+                }
+            }
         } catch (IOException e) {
             LOGGER.error("Cannot read the configuration {}: the settings are not saved", Settings.PID, e);
             return SaveResult.failed();
         }
+        LOGGER.error("The configuration {} changed during each of {} tries: the settings are not saved", Settings.PID, MAX_ATTEMPTS);
+        return SaveResult.failed();
+    }
+
+    /**
+     * Computes the new configuration from the stored one and writes it.
+     *
+     * @return what the save did, or null when the configuration changed in the meantime: a write would
+     *         then undo that change
+     * @throws IOException when the configuration cannot be read
+     */
+    private SaveResult trySave(SettingsUpdate update) throws IOException {
+        Configuration configuration = configurationAdmin.getConfiguration(Settings.PID, ANY_LOCATION);
+        long version = configuration.getChangeCount();
+        Map<String, Object> before = toMap(configuration.getProperties());
         Map<String, Object> after = new LinkedHashMap<>(before);
         for (String key : update.keys()) {
             after.put(key, update.storedText(key));
@@ -135,6 +158,9 @@ public class SettingsService {
         Dictionary<String, Object> toWrite = new Hashtable<>(before);
         for (String key : changedKeys) {
             toWrite.put(key, update.storedText(key));
+        }
+        if (configuration.getChangeCount() != version) {
+            return null;
         }
         recordSave(changedKeys, oldSettings, newSettings, Outcome.SUCCESS);
         try {
@@ -226,10 +252,6 @@ public class SettingsService {
         return Collections.singletonList(String.valueOf(value));
     }
 
-    private static boolean isListKey(String key) {
-        return Settings.KEY_TRUSTED_PROXIES.equals(key) || Settings.KEY_WATCHED_REQUESTS.equals(key);
-    }
-
     /** A failure of the log never fails the save: the event is then counted as lost. */
     private void recordSave(List<String> changedKeys, Settings oldSettings, Settings newSettings, Outcome outcome) {
         try {
@@ -238,8 +260,11 @@ public class SettingsService {
                     .target(Settings.PID)
                     .detailList(DETAIL_CHANGED_KEYS, changedKeys);
             for (String key : changedKeys) {
-                addValue(event, DETAIL_OLD + key, key, valueOf(oldSettings, key));
-                addValue(event, DETAIL_NEW + key, key, valueOf(newSettings, key));
+                addValue(event, DETAIL_OLD + key, key, oldSettings);
+                addValue(event, DETAIL_NEW + key, key, newSettings);
+            }
+            if (changedKeys.contains(Settings.KEY_WATCHED_REQUESTS)) {
+                event.detailList(DETAIL_CHANGED_CONDITIONS, changedConditions(oldSettings, newSettings));
             }
             eventLog.recordEvent(event.build());
         } catch (RuntimeException | LinkageError e) {
@@ -247,12 +272,36 @@ public class SettingsService {
         }
     }
 
-    private static void addValue(SecurityEvent.Builder event, String field, String key, List<String> value) {
-        if (isListKey(key)) {
-            event.detailList(field, value);
+    /** A list that is empty is written too: the line then shows that a save emptied it. */
+    private static void addValue(SecurityEvent.Builder event, String field, String key, Settings settings) {
+        if (Settings.KEY_WATCHED_REQUESTS.equals(key)) {
+            event.detailListOrEmpty(field, rulesWithoutValues(settings));
+        } else if (Settings.KEY_TRUSTED_PROXIES.equals(key)) {
+            event.detailListOrEmpty(field, valueOf(settings, key));
         } else {
-            event.detail(field, value.get(0));
+            event.detail(field, valueOf(settings, key).get(0));
         }
+    }
+
+    /** The value of a condition comes from a request, and the log never holds a value of a request. */
+    private static List<String> rulesWithoutValues(Settings settings) {
+        List<String> rules = new ArrayList<>();
+        for (WatchedRequest rule : settings.getWatchedRequests()) {
+            rules.add(rule.withoutValue());
+        }
+        return rules;
+    }
+
+    /** @return the new rules that differ from an old rule by the value of their condition only */
+    private static List<String> changedConditions(Settings oldSettings, Settings newSettings) {
+        List<String> oldRules = rulesWithoutValues(oldSettings);
+        List<String> changed = new ArrayList<>();
+        for (WatchedRequest rule : newSettings.getWatchedRequests()) {
+            if (!oldSettings.getWatchedRequestTexts().contains(rule.toString()) && oldRules.contains(rule.withoutValue())) {
+                changed.add(rule.withoutValue());
+            }
+        }
+        return changed;
     }
 
     private String logFileOf(Settings settings) {

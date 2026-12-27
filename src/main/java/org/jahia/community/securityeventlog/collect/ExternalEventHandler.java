@@ -47,8 +47,6 @@ public class ExternalEventHandler implements EventHandler {
     static final String DETAIL_OUTCOME_RAW = "outcomeRaw";
     /** The longest text of an outcome that the module does not know and still writes. */
     static final int MAX_OUTCOME_LENGTH = 64;
-    /** The prefix of the events of the log itself. */
-    static final String OWN_TYPE_PREFIX = "AUDIT_";
 
     private static final String PROP_SESSION_REF = "sessionRef";
     private static final String PROP_TIMESTAMP = "timestamp";
@@ -84,7 +82,7 @@ public class ExternalEventHandler implements EventHandler {
             return;
         }
         String eventType = topic.substring(EventNames.EXTERNAL_TOPIC_PREFIX.length());
-        if (!Settings.isEventType(eventType) || eventType.startsWith(OWN_TYPE_PREFIX)) {
+        if (!Settings.isEventType(eventType) || eventType.startsWith(EventNames.LOG_TYPE_PREFIX)) {
             // Another bundle must not write the events that tell the state of the log itself.
             refuse(eventType);
             return;
@@ -106,7 +104,7 @@ public class ExternalEventHandler implements EventHandler {
         if (namedRefusals.size() < MAX_NAMED_REFUSALS && namedRefusals.add(eventType)) {
             LOGGER.warn("The security event log refuses the event type {} of another module: a type has 3 to 64 "
                     + "characters, capital letters, digits and '_', and it does not start with {}. Each event of "
-                    + "this type is counted as lost", eventType, OWN_TYPE_PREFIX);
+                    + "this type is counted as lost", eventType, EventNames.LOG_TYPE_PREFIX);
         }
     }
 

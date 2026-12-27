@@ -37,8 +37,6 @@ public final class SettingsUpdate {
     private static final String LIST_SEPARATOR = ",";
     private static final String STORED_SEPARATOR = ", ";
     private static final int IPV4_BITS = 32;
-    /** The event types that start with this text are the ones of the log itself. */
-    private static final String OWN_TYPE_PREFIX = "AUDIT_";
     /**
      * A rule that a web caller stores: a type, a method, a path and a condition, with letters, digits
      * and a few signs only. Felix replaces ${...} in a configuration file by a system property or an
@@ -131,13 +129,12 @@ public final class SettingsUpdate {
     }
 
     /**
-     * A rule that the module reads, written with the characters of {@link #RULE} only. The rule does
-     * not take an event type of the log itself. Its condition does not name a secret, because the
-     * value of the condition goes to the log when the rule changes.
+     * A rule that the module reads, written with the characters of {@link #RULE} only. Its condition
+     * does not name a secret: an administrator can read the rule, and the configuration file holds it.
      */
     private static boolean isRule(String item) {
         Matcher matcher = RULE.matcher(item);
-        if (!matcher.matches() || WatchedRequest.parse(item) == null || item.startsWith(OWN_TYPE_PREFIX)) {
+        if (!matcher.matches() || WatchedRequest.parse(item) == null) {
             return false;
         }
         String parameter = matcher.group(1);

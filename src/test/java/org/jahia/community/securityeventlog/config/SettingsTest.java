@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -192,6 +193,50 @@ public class SettingsTest {
 
         assertEquals("rw-------", settings.getFilePermissions());
         assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void comparesTheDecodedPathOfARuleWithTheDecodedPathOfARequest() {
+        WatchedRequest rule = WatchedRequest.parse("PAGE_CALL:GET:/caf%C3%A9/my%20page+1");
+
+        // The container gives a decoded path.
+        assertTrue(rule.matches("GET", "/caf\u00e9/my page+1"));
+        assertTrue(rule.matches("GET", "/caf\u00e9/my page+1/below"));
+        assertFalse(rule.matches("GET", "/caf%C3%A9/my%20page+1"));
+        assertEquals("PAGE_CALL:GET:/caf%C3%A9/my%20page+1", rule.toString());
+    }
+
+    @Test
+    public void refusesARuleWhosePathHasABrokenEscape() {
+        for (String path : List.of("/x%", "/x%2", "/x%zz", "/x%+1", "/x%-1", "/x%C3")) {
+            assertNull(path, WatchedRequest.parse("PAGE_CALL:GET:" + path));
+        }
+    }
+
+    @Test
+    public void refusesARuleThatTakesTheTypeOfAnEventOfTheModule() throws IOException {
+        // Each type of the tables of the README, but the two types that the default rules give.
+        String readme = Files.readString(Path.of("README.md"));
+        String events = readme.substring(readme.indexOf("## The events"), readme.indexOf("## The data that the module never writes"));
+        java.util.regex.Matcher type = java.util.regex.Pattern.compile("`([A-Z]+(?:_[A-Z]+)*)`").matcher(
+                events.lines().filter(line -> line.startsWith("| `")).map(line -> line.split("\\|")[1]).collect(
+                        java.util.stream.Collectors.joining("\n")));
+        int types = 0;
+        while (type.find()) {
+            String name = type.group(1);
+            boolean ofARule = Settings.DEFAULT_WATCHED_REQUESTS.contains(name + ":");
+            assertEquals(name, ofARule, WatchedRequest.parse(name + ":GET:/x") != null);
+            types++;
+        }
+        assertTrue("types: " + types, types > 30);
+    }
+
+    @Test
+    public void namesTheKeyOfARuleThatTakesTheTypeOfAnEventOfTheModule() {
+        Settings settings = Settings.parse(Map.of("watchedRequests", "LOGIN_SUCCESS:GET:/x, AUDIT_LOG_STOPPED:GET:/x, PAGE_CALL:GET:/x"));
+
+        assertEquals(List.of("PAGE_CALL:GET:/x"), settings.getWatchedRequestTexts());
+        assertTrue(settings.getInvalidKeys().contains("watchedRequests"));
     }
 
     @Test

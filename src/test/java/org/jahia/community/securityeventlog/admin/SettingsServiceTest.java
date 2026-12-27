@@ -414,6 +414,86 @@ public class SettingsServiceTest {
     }
 
     @Test
+    public void givesTheRulesInTheLineWithoutTheValuesOfTheirConditions() {
+        store("watchedRequests", "PAGE_CALL:GET:/a?ref=one, TOOL_CALL:*:/b");
+
+        service.save(SettingsUpdate.builder()
+                .watchedRequests(Arrays.asList("PAGE_CALL:GET:/a?ref=two", "TOOL_CALL:*:/b", "NEW_CALL:GET:/c?x=y")).build());
+
+        SecurityEvent event = log.events.get(0);
+        assertEquals(Arrays.asList("PAGE_CALL:GET:/a?ref", "TOOL_CALL:*:/b"), event.getDetailLists().get("old.watchedRequests"));
+        assertEquals(Arrays.asList("PAGE_CALL:GET:/a?ref", "TOOL_CALL:*:/b", "NEW_CALL:GET:/c?x"),
+                event.getDetailLists().get("new.watchedRequests"));
+        // The two lists show the first rule in the same way: this field tells that its value changed.
+        assertEquals(Collections.singletonList("PAGE_CALL:GET:/a?ref"), event.getDetailLists().get("changedConditions"));
+    }
+
+    @Test
+    public void namesNoChangedConditionWhenEachValueStays() {
+        store("watchedRequests", "PAGE_CALL:GET:/a?ref=one, TOOL_CALL:*:/b");
+
+        service.save(SettingsUpdate.builder().watchedRequests(Collections.singletonList("PAGE_CALL:GET:/a?ref=one")).build());
+
+        assertFalse(log.events.get(0).getDetailLists().containsKey("changedConditions"));
+    }
+
+    @Test
+    public void writesAnEmptyListForAListThatASaveEmptiesOrFills() {
+        store("trustedProxies", "10.0.0.0/8", "watchedRequests", "");
+
+        service.save(SettingsUpdate.builder().trustedProxies(Collections.emptyList())
+                .watchedRequests(Collections.singletonList("TOOL_CALL:GET:/x")).build());
+
+        SecurityEvent event = log.events.get(0);
+        assertEquals(Collections.singletonList("10.0.0.0/8"), event.getDetailLists().get("old.trustedProxies"));
+        assertEquals(Collections.emptyList(), event.getDetailLists().get("new.trustedProxies"));
+        assertEquals(Collections.emptyList(), event.getDetailLists().get("old.watchedRequests"));
+        assertEquals(Collections.singletonList("TOOL_CALL:GET:/x"), event.getDetailLists().get("new.watchedRequests"));
+    }
+
+    @Test
+    public void keepsTheChangeThatSomeoneElseMakesDuringTheSave() throws IOException {
+        store("queueSize", "100", "retentionDays", "10");
+        java.util.concurrent.atomic.AtomicLong changes = new java.util.concurrent.atomic.AtomicLong();
+        when(configuration.getChangeCount()).thenAnswer(invocation -> {
+            if (changes.incrementAndGet() == 2) {
+                // Between the read and the write, the file of the configuration changes.
+                store("queueSize", "100", "retentionDays", "365");
+            }
+            return changes.get() < 2 ? 1L : 2L;
+        });
+
+        SaveResult result = service.save(SettingsUpdate.builder().queueSize(200).build());
+
+        assertTrue(result.isSaved());
+        assertEquals("200", written().get("queueSize"));
+        assertEquals("365", written().get("retentionDays"));
+        assertEquals(1, log.events.size());
+    }
+
+    @Test
+    public void refusesASaveWhenTheConfigurationNeverStopsToChange() throws IOException {
+        store("queueSize", "100");
+        java.util.concurrent.atomic.AtomicLong changes = new java.util.concurrent.atomic.AtomicLong();
+        when(configuration.getChangeCount()).thenAnswer(invocation -> changes.incrementAndGet());
+
+        assertFalse(service.save(SettingsUpdate.builder().queueSize(200).build()).isSaved());
+        verify(configuration, never()).update(any());
+        assertTrue(log.events.isEmpty());
+    }
+
+    @Test
+    public void refusesARuleThatTakesTheTypeOfAnEventOfTheModuleOrABrokenEscape() {
+        store();
+        java.util.List<String> refused = Arrays.asList("LOGIN_SUCCESS:GET:/x", "USER_PASSWORD_CHANGED:GET:/x", "PAGE_CALL:GET:/x%zz",
+                "PAGE_CALL:GET:/x%2");
+
+        SaveResult result = service.save(SettingsUpdate.builder().watchedRequests(refused).build());
+
+        assertEquals(refused, itemsOf(result, "watchedRequests"));
+    }
+
+    @Test
     public void reportsAWriteThatFails() throws IOException {
         store();
         doThrow(new IOException("disk")).when(configuration).update(any());

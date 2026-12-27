@@ -157,7 +157,10 @@ Version `2.0` is the format of module version 2.0.0. It changed these parts of v
 
 Module version 2.0.1 adds optional fields and one event type, so the format keeps version `2.0`:
 
-- A `detail` object can have the fields `unusualPlace` and `placeVerified`.
+- A `detail` object can have the fields `unusualPlace`, `placeVerified` and `changedConditions`.
+- In `detail.old.watchedRequests` and `detail.new.watchedRequests`, a rule with a condition ends
+  with the name of the parameter, without the value.
+- The event of a save writes an empty list as `[]`.
 - A line that records the removal of a member or of an access control entry has
   `detail.principalVerified` set to `false`.
 
@@ -277,9 +280,9 @@ parent node, `target` is the name that the path gives, and `detail.placeVerified
 
 #### The properties that Jahia writes at a login
 
-Jahia keeps the state of the "remember me" option and the end of the sessions in three properties
-of the user node: `j:rememberMeTokens`, `j:cookieToken` and `j:invalidateSessionTime`. It writes them
-with a system session, and such a change gives no event. When the session of a person writes one of
+Three properties of the user node belong to the sign-in: `j:rememberMeTokens`, `j:cookieToken` and
+`j:invalidateSessionTime`. Jahia keeps the "remember me" option and the end of the sessions there. It
+writes them with a system session, and such a change gives no event. When the session of a person writes one of
 them, the module records `USER_UPDATED`, and `detail.properties` names the property.
 
 ### Roles and access rights
@@ -345,7 +348,11 @@ the request, so the script of a Groovy console call is not in the log.
 The module records an `AUDIT_LOG_SETTINGS_SAVED` event before it writes the configuration. The
 `actor` field is the user who saved. The field `detail.changedKeys` lists the keys that changed.
 For each of these keys, `detail.old.<key>` is the value before the save and `detail.new.<key>` is
-the value after it.
+the value after it. An empty list is written as `[]`.
+
+A rule of `watchedRequests` with a condition is written without the value of the condition, such as
+`TOOL_CALL:GET:/modules/tools/x.jsp?mode`. When a save changes only that value, the old rule and the
+new rule look the same. The field `detail.changedConditions` then lists the rule.
 
 The `outcome` of this event is `success`. If the write then fails, the module records a second
 event with the outcome `failure`. A save that changes no value gives no event.
@@ -487,6 +494,12 @@ The default value of `watchedRequests` is
 The method `*` matches every method. A path matches the same path and every path below it. To
 record no request, keep the key and give it an empty value.
 
+You can write a character of the path as a UTF-8 escape, such as `%20` for a space. The module
+compares the decoded path with the path of the request. The sign `+` is a plus sign, not a space.
+
+The module ignores a rule whose event type is one that it records itself, such as `LOGIN_SUCCESS` or
+a type that starts with `AUDIT_`. The two types of the default rules are the exception.
+
 The module accepts these values:
 
 - `maxFileSizeMb`: 1 to 10240.
@@ -529,15 +542,17 @@ When you save, the server checks each value again:
 - An entry of `trustedProxies` is an address or a CIDR range. The prefix of a range is 8 or more
   for IPv4, and 16 or more for IPv6.
 - An entry of `watchedRequests` is a rule `EVENT_TYPE:METHOD:/path`. The method is `*` or 1 to 16
-  letters. The path holds letters, digits and the signs `.`, `_`, `~`, `/`, `%` and `-` only. The
-  event type does not start with `AUDIT_`. The parameter of a condition does not have the name of a
-  secret, such as `token`.
+  letters. The path holds letters, digits and the signs `.`, `_`, `~`, `/`, `%` and `-` only, and
+  each `%` starts a valid escape. The event type is not one that the module records itself. The
+  parameter of a condition does not have the name of a secret, such as `token`.
 
 The configuration file accepts more than the screen does. For example, Jahia replaces `${...}` in
 the file by a system property or an environment variable, and the screen refuses these characters.
 
 The screen sends only the values that you changed. A change that another administrator saved
-while your screen was open therefore stays, unless you changed the same value.
+while your screen was open therefore stays, unless you changed the same value. When the
+configuration changes during the save itself, the server reads it again before it writes. After three
+such changes in a row, the server saves nothing and the screen shows an error.
 
 If one value is not valid, the server saves no part of the change, and the screen shows the error
 below the field. For a list, the error names each entry that is not valid. The screen asks you to
