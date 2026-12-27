@@ -358,16 +358,142 @@ public class JcrChangeListenerTest {
     }
 
     @Test
-    public void addsNoMarkToAPrincipalThatItReadOrToARemovedNode() throws RepositoryException {
+    public void addsNoMarkToAPrincipalThatItRead() throws RepositoryException {
         entryNode("/sites/acme/j:acl/GRANT_u_bob", "u:bob", "GRANT");
 
-        listener.onEvent(events(event(Event.NODE_ADDED, "/sites/acme/j:acl/GRANT_u_bob", "alice", "jnt:ace"),
-                event(Event.NODE_REMOVED, "/sites/acme/j:acl/GRANT_u_carol", "alice", "jnt:ace")));
+        listener.onEvent(events(event(Event.NODE_ADDED, "/sites/acme/j:acl/GRANT_u_bob", "alice", "jnt:ace")));
+
+        assertFalse(log.single().getDetail().containsKey("principalVerified"));
+    }
+
+    @Test
+    public void saysThatNothingConfirmsThePrincipalOfARemovedNode() throws RepositoryException {
+        listener.onEvent(events(event(Event.NODE_REMOVED, "/sites/acme/j:acl/GRANT_u_carol", "alice", "jnt:ace"),
+                event(Event.NODE_REMOVED, "/groups/editors/j:members/users/ab/cd/bob", "alice", "jnt:member")));
+
+        assertEquals(2, log.events().size());
+        assertEquals("carol", log.events().get(0).getTarget());
+        assertEquals("bob", log.events().get(1).getDetail().get("memberName"));
+        for (SecurityEvent event : log.events()) {
+            assertEquals(event.getEventType(), "false", event.getDetail().get("principalVerified"));
+        }
+    }
+
+    @Test
+    public void saysThatItCouldNotReadThePlaceOfANode() throws RepositoryException {
+        // The repository gives the same answer for a node that is gone and for one that the session cannot read.
+        when(session.getNode(BOB)).thenThrow(new javax.jcr.PathNotFoundException("test"));
+        when(session.getNode("/users/ef")).thenThrow(new RepositoryException("test"));
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB + "/administrators", "bob", "jnt:group"),
+                event(Event.NODE_REMOVED, "/users/ef/carol", "alice", "jnt:user")));
 
         assertEquals(2, log.events().size());
         for (SecurityEvent event : log.events()) {
-            assertFalse(event.getEventType(), event.getDetail().containsKey("principalVerified"));
+            assertEquals(event.getEventType(), "false", event.getDetail().get("placeVerified"));
+            assertFalse(event.getDetail().containsKey("insideUserNode"));
         }
+    }
+
+    @Test
+    public void readsThePlaceOnlyWhereAUserCanBe() throws RepositoryException {
+        when(session.getNode("/groups/editors/j:members/users/ab/cd")).thenThrow(new javax.jcr.PathNotFoundException("test"));
+
+        listener.onEvent(events(event(Event.NODE_REMOVED, "/groups/editors/j:members/users/ab/cd/bob", "alice", "jnt:member")));
+
+        // No user node is below the groups: the answer of the repository changes nothing here.
+        assertFalse(log.single().getDetail().containsKey("placeVerified"));
+    }
+
+    /** Makes the parent folders of a user, and the node of the user. */
+    private void userNode(String path) throws RepositoryException {
+        for (String parent = JcrEventMapper.parentOf(path); parent.length() > 1; parent = JcrEventMapper.parentOf(parent)) {
+            node(parent);
+        }
+        when(node(path).isNodeType("jnt:user")).thenReturn(true);
+    }
+
+    @Test
+    public void givesTheUserThatHoldsAnApiTokenAsItsOwner() throws RepositoryException {
+        userNode(BOB);
+        node(BOB + "/tokens");
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB + "/tokens/ci", "bob", "patnt:token")));
+
+        SecurityEvent event = log.single();
+        assertEquals("bob", event.getTarget());
+        assertFalse(event.getDetail().containsKey("unusualPlace"));
+        assertFalse(event.getDetail().containsKey("placeVerified"));
+    }
+
+    @Test
+    public void givesTheNearestUserAsTheOwnerOfAnApiTokenInAnotherFolder() throws RepositoryException {
+        userNode(BOB);
+        node(BOB + "/files");
+        node(BOB + "/files/root");
+        node(BOB + "/files/root/tokens");
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB + "/files/root/tokens/ci", "bob", "patnt:token")));
+
+        // The folder "root" is no user: the user who holds the node is its owner.
+        assertEquals("bob", log.single().getTarget());
+        assertEquals("true", log.single().getDetail().get("unusualPlace"));
+    }
+
+    @Test
+    public void marksAnApiTokenOfAUserNodeBelowAnotherUserNode() throws RepositoryException {
+        userNode(BOB);
+        when(node(BOB + "/root").isNodeType("jnt:user")).thenReturn(true);
+        node(BOB + "/root/tokens");
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB + "/root/tokens/ci", "bob", "patnt:token")));
+
+        assertEquals("true", log.single().getDetail().get("insideUserNode"));
+    }
+
+    @Test
+    public void givesNoOwnerToAnApiTokenThatNoUserHolds() throws RepositoryException {
+        for (String path : List.of("/sites", "/sites/acme", "/sites/acme/root", "/sites/acme/root/tokens")) {
+            node(path);
+        }
+
+        listener.onEvent(events(event(Event.NODE_ADDED, "/sites/acme/root/tokens/ci", "alice", "patnt:token")));
+
+        assertNull(log.single().getTarget());
+        assertEquals("true", log.single().getDetail().get("unusualPlace"));
+    }
+
+    @Test
+    public void saysThatItCouldNotReadTheOwnerOfAnApiToken() throws RepositoryException {
+        when(session.getNode(BOB)).thenThrow(new javax.jcr.PathNotFoundException("test"));
+
+        listener.onEvent(events(event(Event.NODE_REMOVED, BOB + "/tokens/ci", "alice", "patnt:token")));
+
+        assertEquals("bob", log.single().getTarget());
+        assertEquals("false", log.single().getDetail().get("placeVerified"));
+    }
+
+    @Test
+    public void namesASignInPropertyThatThePersonOfTheSessionWrote() throws RepositoryException {
+        listener.onEvent(events(event(Event.PROPERTY_CHANGED, BOB + "/j:invalidateSessionTime", "bob", "jnt:user"),
+                event(Event.PROPERTY_ADDED, BOB + "/j:rememberMeTokens", "bob", "jnt:user"),
+                event(Event.PROPERTY_ADDED, BOB + "/j:lastPublished", "bob", "jnt:user")));
+
+        SecurityEvent event = log.single();
+        assertEquals("USER_UPDATED", event.getEventType());
+        assertEquals("bob", event.getActor());
+        assertEquals(List.of("j:invalidateSessionTime", "j:rememberMeTokens"), event.getDetailLists().get("properties"));
+    }
+
+    @Test
+    public void ignoresASignInPropertyThatJahiaWrote() throws RepositoryException {
+        listener.onEvent(events(event(Event.PROPERTY_CHANGED, BOB + "/j:invalidateSessionTime", " system ", "jnt:user")));
+        // A system session can name the user that signs in.
+        when(session.isSystem()).thenReturn(true);
+        listener.onEvent(events(event(Event.PROPERTY_CHANGED, BOB + "/j:rememberMeTokens", "bob", "jnt:user")));
+
+        assertTrue(log.events().isEmpty());
+        assertEquals(0, log.losses());
     }
 
     @Test
@@ -389,8 +515,8 @@ public class JcrChangeListenerTest {
 
     @Test
     public void addsNoMarkToANodeAtItsUsualPlace() throws RepositoryException {
-        JCRNodeWrapper folder = node("/users/ab/cd");
-        when(folder.isNodeType("jnt:user")).thenReturn(false);
+        userNode(BOB);
+        node(BOB + "/tokens");
 
         listener.onEvent(events(event(Event.NODE_ADDED, BOB, "alice", "jnt:user"),
                 event(Event.NODE_ADDED, BOB + "/tokens/ci", "bob", "patnt:token")));
@@ -398,6 +524,7 @@ public class JcrChangeListenerTest {
         assertEquals(2, log.events().size());
         for (SecurityEvent event : log.events()) {
             assertFalse(event.getEventType(), event.getDetail().containsKey("insideUserNode"));
+            assertFalse(event.getEventType(), event.getDetail().containsKey("placeVerified"));
         }
     }
 

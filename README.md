@@ -155,6 +155,12 @@ Version `2.0` is the format of module version 2.0.0. It changed these parts of v
 - The event type `GROUP_MEMBER_CHANGED` is new.
 - One request can give two authentication events.
 
+Module version 2.0.1 adds optional fields and one event type, so the format keeps version `2.0`:
+
+- A `detail` object can have the fields `unusualPlace` and `placeVerified`.
+- A line that records the removal of a member or of an access control entry has
+  `detail.principalVerified` set to `false`.
+
 ## The events
 
 The last column gives the control of ISO/IEC 27001:2022 Annex A that the event supports most
@@ -233,11 +239,12 @@ any name. The module therefore reads the same properties:
 - When the module cannot read the properties of a node that exists, the line gives what the name
   says. The line then has `detail.principalVerified` set to `false`.
 - For a node that the save removed, the module can read only the name. The line of the removal
-  therefore gives what the name says. Compare its `detail.member` with the `detail.memberNode` of
+  therefore gives what the name says, and it has `detail.principalVerified` set to `false`. Compare its `detail.member` with the `detail.memberNode` of
   an earlier line, or its `detail.entry` with the `detail.entry` of an earlier line.
 
 Jahia gives the members of a path to the group before the first `j:members` folder of the path.
-The module names the same group.
+The module names the same group. A group can itself have the name `j:members`. The `target` of the
+lines of its members is then the name of the folder of that group, as Jahia reads the path.
 
 #### A node below the node of a user
 
@@ -247,6 +254,33 @@ does not use such a node as a group, a user or a role.
 
 The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path` and `actor` fields show where the node is and who
 wrote it. An alert rule on a group name must ignore a line with this field, or must test `path`.
+
+When the session cannot read a parent folder of the node, the module cannot tell whether the node
+is below the node of a user. The event then has `detail.placeVerified` set to `false`.
+
+#### A node at an unusual place
+
+Jahia reads the users below `/users` and the groups below `/groups`, and the same two folders of
+each site. It reads the roles below `/roles`, and an access control entry in the `j:acl` list of a
+node. A user who can write in another folder, for example in the contents of a site, can create a
+node of these types there. Jahia does not use it as a user, a group, a role or an entry.
+
+The module records the change, and the event has `detail.unusualPlace` set to `true`. The `path`
+field gives the place. For an entry that is in no list, `path` is the path of the entry itself.
+
+#### The owner of an API token
+
+The `target` of an API token event is the nearest parent node that is a user. When the folder that
+holds the API token is not directly below that user, the event has `detail.unusualPlace` set to
+`true`. When no parent node is a user, the event has no `target`. When the session cannot read a
+parent node, `target` is the name that the path gives, and `detail.placeVerified` is `false`.
+
+#### The properties that Jahia writes at a login
+
+Jahia keeps the state of the "remember me" option and the end of the sessions in three properties
+of the user node: `j:rememberMeTokens`, `j:cookieToken` and `j:invalidateSessionTime`. It writes them
+with a system session, and such a change gives no event. When the session of a person writes one of
+them, the module records `USER_UPDATED`, and `detail.properties` names the property.
 
 ### Roles and access rights
 

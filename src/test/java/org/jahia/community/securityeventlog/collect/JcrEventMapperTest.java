@@ -85,7 +85,7 @@ public class JcrEventMapperTest {
     @Test
     public void ignoresThePropertiesThatJahiaWritesByItself() {
         List<SecurityEvent> events = map(property(BOB + "/jcr:lastLoginDate", "jnt:user"),
-                property(BOB + "/j:rememberMeTokens", "jnt:user"), property(BOB + "/jcr:lastModified", "jnt:user"));
+                property(BOB + "/j:published", "jnt:user"), property(BOB + "/jcr:lastModified", "jnt:user"));
 
         assertTrue(events.isEmpty());
     }
@@ -192,6 +192,52 @@ public class JcrEventMapperTest {
         assertEquals("ACL_ENTRY_REMOVED", declaredOnly.getEventType());
         assertEquals("true", declaredOnly.getDetail().get("derived"));
         assertFalse(real.getDetail().containsKey("derived"));
+    }
+
+    @Test
+    public void givesTheNodeThatAnEntryProtectsWhateverTheNamesOfItsPathHold() {
+        // Only a whole segment "j:acl" is a list. Another name can hold the same text.
+        SecurityEvent entry = single(added("/sites/acme/j:aclx/home/j:acl/j:acl_u_bob", "jnt:ace"));
+        SecurityEvent list = single(removed("/sites/acme/j:aclx/j:acl", "jnt:acl"));
+        SecurityEvent root = single(added("/j:acl/GRANT_u_bob", "jnt:ace"));
+
+        assertEquals("/sites/acme/j:aclx/home", entry.getPath());
+        assertEquals("/sites/acme/j:aclx", list.getPath());
+        assertEquals("/", root.getPath());
+        assertFalse(entry.getDetail().containsKey("unusualPlace"));
+        assertFalse(list.getDetail().containsKey("unusualPlace"));
+    }
+
+    @Test
+    public void marksANodeThatIsNotWhereJahiaReadsItsKind() {
+        for (SecurityEvent event : Arrays.asList(
+                single(added("/sites/acme/contents/administrators", "jnt:group")),
+                single(added("/sites/acme/contents/root", "jnt:user")),
+                single(added("/sites/acme/contents/owner", "jnt:role")),
+                single(added("/sites/acme/roles/owner", "jnt:role")),
+                single(added("/sites/acme/contents/g/j:members/users/root", "jnt:member")),
+                single(added("/sites/acme/contents/GRANT_u_root", "jnt:ace")),
+                single(added("/sites/acme/j:acl/folder/GRANT_u_root", "jnt:ace")),
+                single(removed("/sites/acme/contents/list", "jnt:acl")))) {
+            assertEquals(event.getPath(), "true", event.getDetail().get("unusualPlace"));
+        }
+        // An entry outside a list protects no node: the line gives the path of the entry.
+        assertEquals("/sites/acme/contents/GRANT_u_root",
+                single(added("/sites/acme/contents/GRANT_u_root", "jnt:ace")).getPath());
+    }
+
+    @Test
+    public void addsNoMarkToANodeThatIsWhereJahiaReadsItsKind() {
+        for (SecurityEvent event : Arrays.asList(
+                single(added(BOB, "jnt:user")), single(added("/sites/acme/users/ab/bob", "jnt:user")),
+                single(added("/users/providers/ldap/bob", "jnt:user")),
+                single(added("/groups/editors", "jnt:group")), single(added("/sites/acme/groups/editors", "jnt:group")),
+                single(added("/groups/providers/ldap/editors", "jnt:group")),
+                single(added("/roles/editor/sub", "jnt:role")),
+                single(added("/sites/acme/groups/editors/j:members/users/ab/bob", "jnt:member")),
+                single(added("/users/ab/cd/bob/j:acl/GRANT_u_bob", "jnt:ace")))) {
+            assertFalse(event.getPath(), event.getDetail().containsKey("unusualPlace"));
+        }
     }
 
     @Test

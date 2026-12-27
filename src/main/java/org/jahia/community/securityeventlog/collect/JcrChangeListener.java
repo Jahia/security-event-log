@@ -95,8 +95,8 @@ public class JcrChangeListener extends DefaultEventListener {
         try {
             JCRSessionWrapper session = events instanceof JCREventIterator ? ((JCREventIterator) events).getSession() : null;
             List<ObservedChange> changes = new ArrayList<>();
-            String userId = readChanges(events, changes);
             NodeReader reader = new NodeReader(session);
+            String userId = readChanges(events, changes, reader.isSystemSession());
             for (MappedChange mapped : mapSafely(changes)) {
                 recordSafely(mapped, reader, userId);
             }
@@ -106,10 +106,11 @@ public class JcrChangeListener extends DefaultEventListener {
     }
 
     /**
-     * @param changes receives the changes that could be read
+     * @param changes       receives the changes that could be read
+     * @param systemSession true when the session that saved the changes has the rights of the system
      * @return the id of the user of the session that saved the changes
      */
-    private String readChanges(EventIterator events, List<ObservedChange> changes) {
+    private String readChanges(EventIterator events, List<ObservedChange> changes, boolean systemSession) {
         String userId = null;
         for (Event event = nextOf(events); event != null; event = nextOf(events)) {
             try {
@@ -117,7 +118,8 @@ public class JcrChangeListener extends DefaultEventListener {
                     userId = event.getUserID();
                 }
                 ObservedChange change = observe(event);
-                if (change != null) {
+                boolean ofJahia = systemSession || isSystemId(userId);
+                if (change != null && !(ofJahia && JcrEventMapper.isSignInProperty(change))) {
                     changes.add(change);
                 }
             } catch (RepositoryException | RuntimeException | LinkageError e) {
