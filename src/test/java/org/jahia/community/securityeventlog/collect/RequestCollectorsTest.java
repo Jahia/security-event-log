@@ -248,6 +248,114 @@ public class RequestCollectorsTest {
     }
 
     @Test
+    public void passesARequestWhenTheSettingsCannotBeRead() throws IOException, ServletException {
+        for (Throwable failure : java.util.List.of(new IllegalStateException("test"), new NoClassDefFoundError("test"))) {
+            org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+            when(broken.settings()).thenThrow(failure);
+            filter.setEventLog(broken);
+            FilterChain chain = mock(FilterChain.class);
+            HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
+            HttpServletResponse response = response(200);
+
+            filter.doFilter(request, response, chain);
+
+            verify(chain).doFilter(request, response);
+            verify(broken).recordLoss();
+            assertNull(RequestContext.current());
+        }
+    }
+
+    @Test
+    public void keepsTheExceptionOfTheRequestWhenTheLogFailsWithAnError() throws IOException {
+        org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(broken.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doThrow(new StackOverflowError("test")).when(broken).recordEvent(any());
+        filter.setEventLog(broken);
+
+        try {
+            filter.doFilter(request("POST", "/modules", "/api/provisioning"), response(200), (req, res) -> {
+                throw new ServletException("of the request");
+            });
+            fail("The exception must reach the caller");
+        } catch (ServletException expected) {
+            assertEquals("of the request", expected.getMessage());
+        }
+        verify(broken).recordLoss();
+        assertNull(RequestContext.current());
+    }
+
+    /** @return the listener that the filter adds to a request that goes on after the chain */
+    private javax.servlet.AsyncListener startAsync(HttpServletRequest request, HttpServletResponse response) throws IOException, ServletException {
+        javax.servlet.AsyncContext async = mock(javax.servlet.AsyncContext.class);
+        when(request.isAsyncStarted()).thenReturn(true);
+        when(request.getAsyncContext()).thenReturn(async);
+        filter.doFilter(request, response, authenticated((req, res) -> { }));
+        org.mockito.ArgumentCaptor<javax.servlet.AsyncListener> listener = org.mockito.ArgumentCaptor.forClass(javax.servlet.AsyncListener.class);
+        verify(async).addListener(listener.capture());
+        return listener.getValue();
+    }
+
+    @Test
+    public void recordsARequestThatGoesOnAfterTheChainWithItsLastStatusAndItsUser() throws IOException, ServletException {
+        HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
+        HttpServletResponse response = response(200);
+
+        javax.servlet.AsyncListener listener = startAsync(request, response);
+
+        // The status is not known yet: no line can give it.
+        assertTrue(log.events().isEmpty());
+        assertNull(RequestContext.current());
+        when(response.getStatus()).thenReturn(500);
+        listener.onTimeout(null);
+        listener.onError(null);
+        listener.onComplete(null);
+        SecurityEvent event = log.single();
+        assertEquals(Outcome.FAILURE, event.getOutcome());
+        assertEquals("500", event.getDetail().get("status"));
+        // The thread that ends the request has no context of its own, and gets none.
+        assertNull(RequestContext.current());
+    }
+
+    @Test
+    public void givesTheContextOfTheRequestToTheLineOfARequestThatEndsOnAnotherThread() throws IOException, ServletException {
+        AtomicReference<RequestContext> seen = new AtomicReference<>();
+        org.jahia.community.securityeventlog.SecurityEventLog spying = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(spying.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doAnswer(invocation -> {
+            seen.set(RequestContext.current());
+            return null;
+        }).when(spying).recordEvent(any());
+        filter.setEventLog(spying);
+
+        startAsync(request("POST", "/modules", "/api/provisioning"), response(200)).onComplete(null);
+
+        assertEquals("alice", seen.get().getUser());
+        assertEquals("198.51.100.5", seen.get().getClientIp());
+    }
+
+    @Test
+    public void followsARequestThatStartsAnotherAsynchronousPart() throws IOException, ServletException {
+        javax.servlet.AsyncListener listener = startAsync(request("POST", "/modules", "/api/provisioning"), response(200));
+        javax.servlet.AsyncContext next = mock(javax.servlet.AsyncContext.class);
+
+        listener.onStartAsync(new javax.servlet.AsyncEvent(next));
+
+        verify(next).addListener(listener);
+    }
+
+    @Test
+    public void recordsARequestAtOnceWhenItsAsynchronousPartIsAlreadyOver() throws IOException, ServletException {
+        HttpServletRequest request = request("POST", "/modules", "/api/provisioning");
+        when(request.isAsyncStarted()).thenReturn(true);
+        when(request.getAsyncContext()).thenThrow(new IllegalStateException("test: the request is over"));
+
+        filter.doFilter(request, response(200), (req, res) -> { });
+
+        assertEquals("200", log.single().getDetail().get("status"));
+        assertEquals(0, log.losses());
+    }
+
+    @Test
     public void passesARequestWithTheConnectionAddressWhenTheHeaderOfTheProxyCannotBeRead() throws IOException, ServletException {
         log.configure(java.util.Map.of("clientIpHeader", "X-Forwarded-For", "trustedProxies", "198.51.100.5"));
         HttpServletRequest request = request("GET", "/cms", "/render");
@@ -475,14 +583,18 @@ public class RequestCollectorsTest {
     }
 
     @Test
-    public void recordsOneFailureForAFormThatJahiaRejectsWithAHeaderThatTheBasicValveDoesNotRead() throws PipelineException {
+    public void recordsTheFormAndTheHeaderWhenTheRequestEndsWithNoUser() throws PipelineException {
         HttpServletRequest request = requestWithHeader("Bearer x");
         when(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT)).thenReturn(LoginEngineAuthValveImpl.BAD_PASSWORD);
         when(request.getParameter("username")).thenReturn("bob");
 
         valve.invoke(authContext(request), mock(ValveContext.class));
 
-        assertEquals("form", log.single().getDetail().get("method"));
+        assertEquals(2, log.events().size());
+        assertEquals("form", log.events().get(0).getDetail().get("method"));
+        assertEquals("bearer", log.events().get(1).getDetail().get("method"));
+        assertEquals(LoginFailureValve.REASON_NOT_AUTHENTICATED, log.events().get(1).getReason());
+        assertNull(log.events().get(1).getTarget());
     }
 
     @Test
@@ -596,6 +708,17 @@ public class RequestCollectorsTest {
         }
 
         assertEquals(LoginEngineAuthValveImpl.ACCOUNT_LOCKED, log.single().getReason());
+    }
+
+    @Test
+    public void neverBreaksAnAuthenticationWhenAClassOfTheModuleIsMissing() throws PipelineException {
+        org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        when(broken.settings()).thenThrow(new NoClassDefFoundError("test"));
+        valve.setEventLog(broken);
+
+        valve.invoke(authContext(requestWithHeader("Bearer x")), mock(ValveContext.class));
+
+        verify(broken).recordLoss();
     }
 
     @Test

@@ -457,6 +457,18 @@ public class SettingsServiceTest {
         assertEquals(1, log.losses);
     }
 
+    @Test
+    public void savesAlsoWhenAClassOfTheLogIsMissing() throws IOException {
+        store();
+        log.onEvent = () -> {
+            throw new NoClassDefFoundError("test");
+        };
+
+        assertTrue(service.save(SettingsUpdate.builder().queueSize(200).build()).isSaved());
+        assertEquals("200", written().get("queueSize"));
+        assertEquals(1, log.losses);
+    }
+
     private static List<String> keysOf(SaveResult result) {
         List<String> keys = new ArrayList<>();
         for (SettingsError error : result.getErrors()) {

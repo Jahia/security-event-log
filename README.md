@@ -293,6 +293,9 @@ endpoints to that key. The `outcome` of a request event comes from the HTTP stat
 - `failure` for another status of 400 or more, and for a request that ended with an exception.
 - `success` in other cases.
 
+An asynchronous request goes on after the servlet returned. The module records such a request when
+the container ends it, with the status of that moment.
+
 The module records that a call occurred, and who made it. The module does not record the body of
 the request, so the script of a Groovy console call is not in the log.
 
@@ -606,7 +609,8 @@ void recordFactorReset(String administrator, String user, String clientAddress) 
 The contract of the topic is version 1.1, and it has these rules:
 
 - The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
-  with a letter. The module refuses a type that starts with `AUDIT_`.
+  with a letter. The module refuses a type that starts with `AUDIT_`. It counts each event of a
+  refused type as lost, and the log of Jahia names the type once.
 - These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
   `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
 - The `outcome` value is `success`, `failure` or `denied`. An event with no `outcome` has the
@@ -667,7 +671,8 @@ that the module could not link to an HTTP request: examine it.
   starts again or its configuration changes. The count of lost events is then incomplete. It does
   not include the lines that waited, and the file gets no report of the later losses.
 - **Lost events.** A collector that cannot read or build an event counts it as lost, and the
-  `AUDIT_EVENTS_LOST` event includes it. The count can be higher than the number of lost events.
+  `AUDIT_EVENTS_LOST` event includes it. The count also includes an event on the login topic that
+  names no Jahia user. The count can be higher than the number of lost events.
   When the module cannot read the changes of one save of the repository, it counts each change of
   the save. When the configuration changes, the old writer has 5 seconds to write the lines that
   wait. The new writer reports the lines that still waited after that time. A line whose write is
@@ -713,6 +718,14 @@ that the module could not link to an HTTP request: examine it.
   contains `AUDIT_LOG_STOPPED` and `AUDIT_LOG_STARTED` events. In the test on a cluster, these
   events named no user. The log of Jahia can contain a warning with the method and the path of the
   request. The module does not write this warning in each case.
+- **Requests inside the server.** The module compares `watchedRequests` with the request that the
+  client sent. When a servlet forwards the request to another path, or includes another path, the
+  module does not compare that second path. Write the rule for the path that the client uses.
+- **Condition of a rule.** The condition `?name=value` reads the parameters of the request: the
+  query string, and the body of a form. A servlet can read the body itself, as a stream. The
+  container then gives no parameter of that body, and the condition does not see it. For such a
+  servlet, write a rule with no condition.
+- **Asynchronous requests.** Only unit tests cover the record of an asynchronous request.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request

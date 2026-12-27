@@ -2,6 +2,7 @@ package org.jahia.community.securityeventlog.collect;
 
 import org.apache.commons.codec.binary.Base64;
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
@@ -64,6 +65,7 @@ public final class LoginFailureValve extends BaseAuthValve {
 
     private Pipeline authPipeline;
     private SecurityEventLog eventLog;
+    private LossCounter losses;
 
     @Reference(target = "(type=authentication)")
     public void setAuthPipeline(Pipeline authPipeline) {
@@ -73,6 +75,7 @@ public final class LoginFailureValve extends BaseAuthValve {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     @Activate
@@ -107,18 +110,16 @@ public final class LoginFailureValve extends BaseAuthValve {
             }
             // One request can carry a form login and a header: the valves of Jahia read the two, so the module does too.
             Object result = request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT);
-            boolean formRead = result instanceof String;
-            if (formRead && !LoginEngineAuthValveImpl.OK.equals(result)) {
+            if (result instanceof String && !LoginEngineAuthValveImpl.OK.equals(result)) {
                 recordLoginFailure(request, METHOD_FORM, (String) result, request.getParameter("username"), null);
             }
             String header = request.getHeader(AUTHORIZATION);
             if (header != null) {
-                recordHeaderFailure(request, header, userOf(authContext), formRead);
+                recordHeaderFailure(request, header, userOf(authContext));
             }
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The log must never break an authentication. The valve cannot know what it missed: it counts one loss.
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record a failed login in the security event log: the event is counted as lost", e);
+            losses.lose("a failed login", e);
         }
     }
 
@@ -127,13 +128,12 @@ public final class LoginFailureValve extends BaseAuthValve {
      * does not end as that user: also when a session gives the request another user, which the valves
      * after the Basic valve do. For another header, the module knows only whether the request ends
      * with a user. With no user, the line says so, and does not say that Jahia rejected a credential:
-     * maybe no valve read the header. It does not say so after a form login, which already tells why
-     * the request has a user or has none.
+     * maybe no valve read the header. A form login of the same request has a line of its own, with its
+     * own result.
      *
-     * @param user     the user of the request when the valves are done, or null for a guest
-     * @param formRead true when the form valve of Jahia read a login in the same request
+     * @param user the user of the request when the valves are done, or null for a guest
      */
-    private void recordHeaderFailure(HttpServletRequest request, String header, String user, boolean formRead) {
+    private void recordHeaderFailure(HttpServletRequest request, String header, String user) {
         if (header.startsWith(BASIC_PREFIX)) {
             String claimedUser = basicUserOf(header);
             if (claimedUser == null || !claimedUser.contains(IMPERSONATOR_MARK)) {
@@ -144,7 +144,7 @@ public final class LoginFailureValve extends BaseAuthValve {
                 return;
             }
         }
-        if (user == null && !formRead) {
+        if (user == null) {
             recordLoginFailure(request, schemeOf(header), REASON_NOT_AUTHENTICATED, null, null);
         }
     }

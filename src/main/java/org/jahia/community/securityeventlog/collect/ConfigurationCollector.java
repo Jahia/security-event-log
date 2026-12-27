@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.collect;
 
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.osgi.service.cm.ConfigurationEvent;
@@ -23,10 +24,12 @@ public class ConfigurationCollector implements SynchronousConfigurationListener 
     static final String EVENT_DELETED = "OSGI_CONFIG_DELETED";
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
 
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     @Override
@@ -40,10 +43,9 @@ public class ConfigurationCollector implements SynchronousConfigurationListener 
                     .target(event.getPid())
                     .detail("factoryPid", event.getFactoryPid())
                     .build());
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The configuration service catches an exception of a listener: the event must be counted here.
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record a change of a configuration in the security event log: the event is counted as lost", e);
+            losses.lose("a change of a configuration", e);
         }
     }
 

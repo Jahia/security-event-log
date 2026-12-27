@@ -11,7 +11,7 @@ The Java sources are in `src/main/java/org/jahia/community/securityeventlog/`.
 
 | Package | Role |
 | -- | -- |
-| (root) | The model and the API of the module: `SecurityEvent`, `SecurityEventLog`, `Outcome` and `EventNames`. `EventNames` holds the schema version, the topic prefix, the categories and the sources. |
+| (root) | The model and the API of the module: `SecurityEvent`, `SecurityEventLog`, `Outcome`, `LossCounter` and `EventNames`. `EventNames` holds the schema version, the topic prefix, the categories and the sources. |
 | `collect` | The collectors turn the signals of Jahia and OSGi into events. The signals are logins, logouts, failed logins and JCR changes. They also are bundles, configurations, HTTP requests and the topic of other modules. |
 | `config` | `Settings` reads the OSGi configuration. `WatchedRequest` is one rule of `watchedRequests`. |
 | `context` | What a request tells: the client address, the hash of the session identifier and the users of an elevated request. |
@@ -129,7 +129,8 @@ format that the test image cannot read.
   principal of a member node or of an access control entry therefore comes from its properties.
 - A failure of the log never fails a request, a save or a login.
 - A lost event is counted and reported, so never drop one without a count. A collector that catches
-  an exception calls `SecurityEventLog.recordLoss()`.
+  an exception calls `LossCounter.lose()`. It catches `LinkageError` beside `RuntimeException`,
+  because a bundle that is being replaced can no longer load a class.
 - The manifest of the JAR never names a folder or an account of the build machine. The build checks
   the header `Jahia-Source-Folders` in the `verify` phase.
 - Use OSGi Declarative Services only. No Spring.

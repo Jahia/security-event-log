@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.collect;
 
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.osgi.FrameworkService;
@@ -31,12 +32,14 @@ public class BundleCollector implements SynchronousBundleListener {
     private static final Logger LOGGER = LoggerFactory.getLogger(BundleCollector.class);
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
     private BooleanSupplier frameworkStarted = BundleCollector::isFrameworkStarted;
     private BundleContext bundleContext;
 
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     /** For the tests. */
@@ -72,10 +75,9 @@ public class BundleCollector implements SynchronousBundleListener {
                     .detail("bundleId", Long.toString(bundle.getBundleId()))
                     .detail("jahiaModule", Boolean.toString(module))
                     .build());
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The framework catches an exception of a listener: the event must be counted here.
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record a change of a bundle in the security event log: the event is counted as lost", e);
+            losses.lose("a change of a bundle", e);
         }
     }
 

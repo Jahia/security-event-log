@@ -529,6 +529,18 @@ public class JcrChangeListenerTest {
     }
 
     @Test
+    public void countsAChangeThatALinkageErrorStopsAndNeverFailsTheSave() throws RepositoryException {
+        org.jahia.community.securityeventlog.SecurityEventLog broken = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
+        org.mockito.Mockito.doThrow(new NoClassDefFoundError("test")).when(broken).recordEvent(org.mockito.ArgumentMatchers.any());
+        listener.setEventLog(broken);
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB, "alice", "jnt:user"),
+                event(Event.NODE_ADDED, "/groups/editors", "alice", "jnt:group")));
+
+        org.mockito.Mockito.verify(broken, org.mockito.Mockito.times(2)).recordLoss();
+    }
+
+    @Test
     public void stillRecordsTheOtherChangesOfASaveWhenOneRecordFails() throws RepositoryException {
         org.jahia.community.securityeventlog.SecurityEventLog failingOnce = mock(org.jahia.community.securityeventlog.SecurityEventLog.class);
         java.util.List<SecurityEvent> recorded = new java.util.ArrayList<>();

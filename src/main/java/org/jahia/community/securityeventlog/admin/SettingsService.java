@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.admin;
 
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
@@ -47,6 +48,7 @@ public class SettingsService {
 
     private ConfigurationAdmin configurationAdmin;
     private SecurityEventLog eventLog;
+    private LossCounter losses;
     private final BooleanSupplier permission;
     private final Supplier<String> defaultFolder;
 
@@ -61,6 +63,7 @@ public class SettingsService {
                     String defaultFolder) {
         this.configurationAdmin = configurationAdmin;
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
         this.permission = permission;
         this.defaultFolder = () -> defaultFolder;
     }
@@ -73,6 +76,7 @@ public class SettingsService {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     /**
@@ -238,9 +242,8 @@ public class SettingsService {
                 addValue(event, DETAIL_NEW + key, key, valueOf(newSettings, key));
             }
             eventLog.recordEvent(event.build());
-        } catch (RuntimeException e) {
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record a change of the settings in the security event log: the event is counted as lost", e);
+        } catch (RuntimeException | LinkageError e) {
+            losses.lose("a change of the settings", e);
         }
     }
 

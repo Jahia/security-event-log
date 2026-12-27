@@ -1,5 +1,6 @@
 package org.jahia.community.securityeventlog.collect;
 
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.context.RequestContext;
@@ -52,6 +53,7 @@ public class JcrChangeListener extends DefaultEventListener {
     };
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
     private BiPredicate<String, String> typeTest = JcrChangeListener::isRegisteredSubtype;
 
     public JcrChangeListener() {
@@ -61,6 +63,7 @@ public class JcrChangeListener extends DefaultEventListener {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     /**
@@ -97,8 +100,8 @@ public class JcrChangeListener extends DefaultEventListener {
             for (MappedChange mapped : mapSafely(changes)) {
                 recordSafely(mapped, reader, userId);
             }
-        } catch (RuntimeException e) {
-            lose("the changes of a save", e);
+        } catch (RuntimeException | LinkageError e) {
+            losses.lose("the changes of a save", e);
         }
     }
 
@@ -117,8 +120,8 @@ public class JcrChangeListener extends DefaultEventListener {
                 if (change != null) {
                     changes.add(change);
                 }
-            } catch (RepositoryException | RuntimeException e) {
-                lose("a change of a save", e);
+            } catch (RepositoryException | RuntimeException | LinkageError e) {
+                losses.lose("a change of a save", e);
             }
         }
         return userId;
@@ -128,9 +131,9 @@ public class JcrChangeListener extends DefaultEventListener {
     private Event nextOf(EventIterator events) {
         try {
             return events.hasNext() ? events.nextEvent() : null;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The changes that the module already read are still recorded.
-            lose("the other changes of a save", e);
+            losses.lose("the other changes of a save", e);
             return null;
         }
     }
@@ -138,12 +141,12 @@ public class JcrChangeListener extends DefaultEventListener {
     private List<MappedChange> mapSafely(List<ObservedChange> changes) {
         try {
             return JcrEventMapper.map(changes);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The module cannot know how many events the changes would give: it counts each change.
             for (int i = 1; i < changes.size(); i++) {
-                countLoss();
+                losses.count();
             }
-            lose("the " + changes.size() + " changes of a save", e);
+            losses.lose("the " + changes.size() + " changes of a save", e);
             return List.of();
         }
     }
@@ -162,22 +165,9 @@ public class JcrChangeListener extends DefaultEventListener {
                 }
             }
             recordChange(mapped, reader, userId);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The other events of the save are still recorded.
-            lose("a change of " + mapped.getNodePath(), e);
-        }
-    }
-
-    private void lose(String what, Exception cause) {
-        LOGGER.warn("Cannot record {} in the security event log: the event is counted as lost", what, cause);
-        countLoss();
-    }
-
-    private void countLoss() {
-        try {
-            eventLog.recordLoss();
-        } catch (RuntimeException e) {
-            LOGGER.warn("Cannot count a lost event in the security event log", e);
+            losses.lose("a change of " + mapped.getNodePath(), e);
         }
     }
 
