@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the display, the accessibility bus, Orca and Chromium, then runs the scenario.
+# Starts the display, the accessibility bus and Orca, then runs the scenario, which starts Chromium.
 export DISPLAY=:99
 # The speech service speaks to a sound device that throws the sound away.
 sh /work/audio.sh
@@ -17,10 +17,7 @@ dbus-send --session --dest=org.a11y.Bus --print-reply /org/a11y/bus org.freedesk
 # No braille display exists here: Orca would wait for one until its watchdog ends it.
 orca --disable braille --debug-file=/out/orca-debug.log >/out/orca-stdout.log 2>&1 &
 sleep 6
-chromium --no-sandbox --force-renderer-accessibility --no-first-run --disable-gpu --disable-dev-shm-usage \
-    --remote-debugging-port=9222 --remote-allow-origins='*' --user-data-dir=/tmp/chrome \
-    --window-size=1380,1060 --window-position=0,0 about:blank >/out/chromium.log 2>&1 &
-sleep 8
+# The scenario starts Chromium itself: it holds the two ends of the pipe that drives the browser.
 python3 -B /work/scenario.py "$@"
 status=$?
 import -window root /out/final.png 2>/dev/null

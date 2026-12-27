@@ -155,7 +155,9 @@ format that the test image cannot read.
 - The screen sends only the values that the user changed, and the keys whose stored value is not
   valid. Do not send the whole form: a form that is not up to date would undo the change of another
   administrator.
-- The size cleanup never deletes the newest rotated file.
+- The size cleanup never deletes the newest rotated file. Each cleanup that deletes a file gives an
+  `AUDIT_LOG_FILES_DELETED` event.
+- A line is always shorter than 64 KiB, and `JsonTest` measures the largest one.
 - The screen meets WCAG 2.2 level AAA. Each field has a label and a hint. An error is a text below
   its field, and the focus moves to the first field that is not valid. A message stays until the
   next action of the user. A text has a contrast of 7:1 or more, and a target has 44 px or more.
@@ -173,8 +175,9 @@ format that the test image cannot read.
 
 1. Write or extend a collector in `collect/`. For a JCR change, add the node type to
    `JcrChangeListener` and the mapping to `JcrEventMapper`.
-2. If the type needs a new category or source, add it to `EventNames`. A new source also goes in the
-   list of `tests/cypress/e2e/05-logFormat.cy.ts`.
+2. Add the type to `COLLECTOR_TYPES` of `EventNames`, so that no rule of `watchedRequests` can take
+   it. If the type needs a new category or source, add it to `EventNames` too. A new source also goes
+   in the list of `tests/cypress/e2e/05-logFormat.cy.ts`.
 3. Add the type to the tables of the section "The events" of `README.md`, with its ISO 27001 Annex A
    control.
 4. Add unit tests, then a Cypress spec when a running Jahia can produce the event.

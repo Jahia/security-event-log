@@ -3,21 +3,27 @@
 
 Usage: scenario.py BASE_URL, in the container of session.sh.
 
-The Chrome DevTools protocol only loads the pages, signs the user in and reads the state of the
-page. xdotool sends each key, as a keyboard does, so Orca reacts as it does for a person. Orca
+The scenario starts Chromium and drives it with the Chrome DevTools protocol, through a pipe that
+only the two processes hold. The container shares the network of the machine, so no port is open.
+The protocol only loads the pages, signs the user in and reads the state of the page. xdotool sends each key, as a keyboard does, so Orca reacts as it does for a person. Orca
 writes each phrase that it speaks to its debug file, and the scenario reads the phrases there.
 """
+import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
 import time
-import urllib.request
-
-import websocket
 
 BASE = sys.argv[1].rstrip('/')
 ORCA_LOG = '/out/orca-debug.log'
+CHROMIUM = ['chromium', '--no-sandbox', '--force-renderer-accessibility', '--no-first-run', '--disable-gpu',
+            '--disable-dev-shm-usage', '--remote-debugging-pipe', '--user-data-dir=/tmp/chrome',
+            '--window-size=1380,1060', '--window-position=0,0', 'about:blank']
+# Chromium reads the commands on the descriptor 3 and writes the answers on the descriptor 4.
+BROWSER_READS, BROWSER_WRITES = 3, 4
+FIRST_FREE_DESCRIPTOR = 10
 USER = 'siemcluster'
 SPEECH = re.compile(r"SPEECH OUTPUT: '(.*?)'\s*(?:\{.*\}|None)?\s*$")
 # Orca also speaks each key that the user presses. These phrases say nothing about the screen.
@@ -63,20 +69,69 @@ SHORT_LIVED = [('the loading message', 'The settings are loading.')]
 steps = []
 
 
+def start_chromium():
+    """Starts Chromium. Returns the file of the commands and the file of the answers."""
+    def pipe():
+        # The numbers 3 and 4 must stay free for the browser.
+        ends = os.pipe()
+        moved = [fcntl.fcntl(end, fcntl.F_DUPFD_CLOEXEC, FIRST_FREE_DESCRIPTOR) for end in ends]
+        for end in ends:
+            os.close(end)
+        return moved
+
+    commands_out, commands_in = pipe()
+    answers_out, answers_in = pipe()
+
+    def give_the_pipe():
+        os.dup2(commands_out, BROWSER_READS)
+        os.dup2(answers_in, BROWSER_WRITES)
+
+    with open('/out/chromium.log', 'wb') as log:
+        subprocess.Popen(CHROMIUM, stdout=log, stderr=log, preexec_fn=give_the_pipe,
+                         pass_fds=(BROWSER_READS, BROWSER_WRITES))
+    os.close(commands_out)
+    os.close(answers_in)
+    return os.fdopen(commands_in, 'wb', 0), os.fdopen(answers_out, 'rb')
+
+
 class Page:
     """The page of Chromium, through the Chrome DevTools protocol."""
 
     def __init__(self):
-        targets = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json'))
-        page = [target for target in targets if target['type'] == 'page'][0]
-        self.socket = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=60)
+        self.commands, self.answers = start_chromium()
         self.number = 0
+        self.session = None
+        page = self.first_page()
+        self.session = self.call('Target.attachToTarget', targetId=page, flatten=True)['sessionId']
+
+    def first_page(self, seconds=60):
+        end = time.time() + seconds
+        while time.time() < end:
+            for target in self.call('Target.getTargets')['targetInfos']:
+                if target['type'] == 'page':
+                    return target['targetId']
+            time.sleep(1)
+        raise RuntimeError('Chromium has no page: read chromium.log')
+
+    def receive(self):
+        """Returns the next message. A zero byte ends each message."""
+        message = bytearray()
+        while True:
+            byte = self.answers.read(1)
+            if not byte:
+                raise RuntimeError('Chromium closed the pipe: read chromium.log')
+            if byte == b'\0':
+                return json.loads(message.decode('utf-8'))
+            message += byte
 
     def call(self, method, **params):
         self.number += 1
-        self.socket.send(json.dumps({'id': self.number, 'method': method, 'params': params}))
+        command = {'id': self.number, 'method': method, 'params': params}
+        if self.session:
+            command['sessionId'] = self.session
+        self.commands.write(json.dumps(command).encode('utf-8') + b'\0')
         while True:
-            answer = json.loads(self.socket.recv())
+            answer = self.receive()
             if answer.get('id') == self.number:
                 return answer.get('result', {})
 
@@ -246,6 +301,8 @@ def check(spoken):
 def main():
     start = log_size()
     page = Page()
+    # Orca needs the window of the browser before the first key.
+    time.sleep(6)
     page.call('Page.enable')
     sign_in(page)
     subprocess.run('xdotool search --onlyvisible --class chromium | head -n 1 | xargs -r xdotool windowactivate',
