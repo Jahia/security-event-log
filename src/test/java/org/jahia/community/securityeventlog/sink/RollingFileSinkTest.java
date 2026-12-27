@@ -334,7 +334,7 @@ public class RollingFileSinkTest {
         RollingFileSink sink = new RollingFileSink(auditFolder(), "security-events.log",
                 new FilePolicy(100, 7, 0, FilePolicy.OWNER_ONLY), clock, deleted -> {
                     if (reports.incrementAndGet() == 1) {
-                        throw new IllegalStateException("test");
+                        throw new NoClassDefFoundError("test");
                     }
                     return "deleted " + deleted.count();
                 });
@@ -344,7 +344,9 @@ public class RollingFileSinkTest {
         // The line itself is in the file: the failure of the report is no failure of the line.
         sink.write("SECOND");
         assertEquals(List.of("SECOND"), Files.readAllLines(sink.activeFile()));
+        assertEquals(1, sink.pendingReports());
         sink.write("THIRD");
+        assertEquals(0, sink.pendingReports());
         sink.write("FOURTH");
         sink.close();
 

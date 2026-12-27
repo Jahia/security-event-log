@@ -260,6 +260,7 @@ public final class AsyncLineWriter {
         boolean endedByItself = running;
         running = false;
         try {
+            lost.addAndGet(sink.pendingReports());
             if (endedByItself) {
                 LOGGER.error("The writer thread of the security event log ended although the log is active: "
                         + "each later event is counted as lost. Restart the module to record events again");
@@ -307,9 +308,17 @@ public final class AsyncLineWriter {
     }
 
     private void reportLoss() {
-        long count = lost.get();
-        if (writeQuietly(() -> lossLine.apply(count))) {
-            lost.addAndGet(-count);
+        // The report has these events from now on: a stop during the write must not give them to the next writer.
+        long count = lost.getAndSet(0);
+        boolean written = false;
+        try {
+            written = writeQuietly(() -> lossLine.apply(count));
+        } finally {
+            if (!written) {
+                lost.addAndGet(count);
+            }
+        }
+        if (written) {
             nextLossReport = clock.getAsLong() + LOSS_REPORT_INTERVAL_MILLIS;
         }
     }

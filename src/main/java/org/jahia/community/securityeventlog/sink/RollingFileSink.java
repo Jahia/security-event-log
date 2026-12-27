@@ -146,7 +146,7 @@ public final class RollingFileSink implements LineSink {
             rotate(today);
         }
         append(line);
-        if (deletionLine != null && unreported.count() > 0) {
+        if (pendingReports() > 0) {
             reportDeletedFiles();
         }
     }
@@ -159,6 +159,11 @@ public final class RollingFileSink implements LineSink {
         size += line.length() + 1L;
     }
 
+    @Override
+    public int pendingReports() {
+        return deletionLine != null && unreported.count() > 0 ? 1 : 0;
+    }
+
     /**
      * The line of the event is in the file already, so a failure here is no failure of that line. The
      * report then waits for the next line.
@@ -167,7 +172,7 @@ public final class RollingFileSink implements LineSink {
         try {
             append(deletionLine.apply(unreported));
             unreported = DeletedFiles.NONE;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | LinkageError e) {
             LOGGER.warn("The security event log cannot report {} deleted file(s) yet", unreported.count(), e);
             if (e instanceof IOException) {
                 // The file can hold a part of the report: it is opened again, and the next line starts apart.

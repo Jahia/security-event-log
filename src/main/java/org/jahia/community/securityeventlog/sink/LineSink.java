@@ -13,6 +13,11 @@ public interface LineSink {
      */
     void write(String line) throws IOException;
 
+    /** @return the number of reports of the sink itself that are not in the file yet; the writer thread asks */
+    default int pendingReports() {
+        return 0;
+    }
+
     /**
      * Tells the sink that its writer left it while a write goes on, and that another sink can use the
      * same file. The write that goes on can end. From now on, each other write fails and touches no

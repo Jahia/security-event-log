@@ -8,6 +8,7 @@ import org.jahia.services.content.DefaultEventListener;
 import org.jahia.services.content.JCREventIterator;
 import org.jahia.services.content.JCRObservationManager;
 import org.jahia.services.content.JCRSessionWrapper;
+import org.jahia.services.content.JCRTemplate;
 import org.jahia.services.content.nodetypes.NodeTypeRegistry;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -55,6 +56,7 @@ public class JcrChangeListener extends DefaultEventListener {
     private SecurityEventLog eventLog;
     private LossCounter losses;
     private BiPredicate<String, String> typeTest = JcrChangeListener::isRegisteredSubtype;
+    private NodeReader.UserNodeTest userNodeTest = JcrChangeListener::isUserNode;
 
     public JcrChangeListener() {
         setWorkspace(DEFAULT_WORKSPACE);
@@ -72,6 +74,17 @@ public class JcrChangeListener extends DefaultEventListener {
      */
     void setTypeTest(BiPredicate<String, String> typeTest) {
         this.typeTest = typeTest;
+    }
+
+    /** @param userNodeTest answers with the rights of the system. A unit test sets it: no repository runs there. */
+    void setUserNodeTest(NodeReader.UserNodeTest userNodeTest) {
+        this.userNodeTest = userNodeTest;
+    }
+
+    /** Reads only the type of the node, so nothing that the user cannot read goes in the line. */
+    private static boolean isUserNode(String path) throws RepositoryException {
+        return JCRTemplate.getInstance().doExecuteWithSystemSessionAsUser(null, DEFAULT_WORKSPACE, null,
+                session -> session.getNode(path).isNodeType(JcrEventMapper.TYPE_USER));
     }
 
     @Override
@@ -95,8 +108,9 @@ public class JcrChangeListener extends DefaultEventListener {
         try {
             JCRSessionWrapper session = events instanceof JCREventIterator ? ((JCREventIterator) events).getSession() : null;
             List<ObservedChange> changes = new ArrayList<>();
-            NodeReader reader = new NodeReader(session);
+            NodeReader reader = new NodeReader(session, userNodeTest);
             String userId = readChanges(events, changes, reader.isSystemSession());
+            reader.keepRemovedUsers(changes);
             for (MappedChange mapped : mapSafely(changes)) {
                 recordSafely(mapped, reader, userId);
             }

@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.jcr.Node;
+import javax.jcr.PathNotFoundException;
 import javax.jcr.RepositoryException;
 import javax.jcr.Value;
 import java.util.ArrayList;
@@ -52,11 +53,27 @@ final class NodeReader {
     private static final String GROUP_PREFIX = "g";
 
     private final JCRSessionWrapper session;
+    private final UserNodeTest userNodeTest;
     private final Map<String, UserCheck> userNodes = new HashMap<>();
 
-    /** @param session the session that saved the changes, or null when Jahia gives none */
-    NodeReader(JCRSessionWrapper session) {
+    /**
+     * @param session      the session that saved the changes, or null when Jahia gives none
+     * @param userNodeTest answers for a folder that the session cannot read: a user who changes their
+     *                     own node often cannot read the folders above it
+     */
+    NodeReader(JCRSessionWrapper session, UserNodeTest userNodeTest) {
         this.session = session;
+        this.userNodeTest = userNodeTest;
+    }
+
+    /** Remembers the user nodes that the save removed: nothing else tells what these nodes were. */
+    void keepRemovedUsers(List<ObservedChange> changes) {
+        for (ObservedChange change : changes) {
+            if (change.getAction() == ObservedChange.Action.NODE_REMOVED
+                    && JcrEventMapper.kindOf(change.getNodeTypes()) == JcrEventMapper.Kind.USER) {
+                userNodes.put(change.getPath(), UserCheck.USER);
+            }
+        }
     }
 
     boolean isSystemSession() {
@@ -85,11 +102,30 @@ final class NodeReader {
         }
     }
 
+    /** Tells whether a node is the node of a user, with the rights of the system. */
+    @FunctionalInterface
+    interface UserNodeTest {
+
+        /**
+         * @param path the path of a node
+         * @return true when the node is the node of a user
+         * @throws javax.jcr.PathNotFoundException when no node has this path
+         * @throws RepositoryException             when the repository gives no answer
+         */
+        boolean isUserNode(String path) throws RepositoryException;
+    }
+
     /** The answer to the question "is this node the node of a user?". */
     private enum UserCheck {
         USER, NOT_A_USER,
-        /** The session cannot tell, for the same reason as {@link RoleCheck#UNKNOWN}. */
-        UNKNOWN
+        /** No node has this path any more. */
+        GONE,
+        UNKNOWN;
+
+        /** @return true when the answer is certain: a folder that is gone tells it for a node that is gone too */
+        boolean isKnown(MappedChange mapped) {
+            return this == USER || this == NOT_A_USER || (this == GONE && !mapped.isNodeExists());
+        }
     }
 
     /** Adds to the event what the session can read, and says what it could not confirm. */
@@ -213,7 +249,7 @@ final class NodeReader {
                 return;
             }
             // Elsewhere, an answer that is missing changes nothing: no user of Jahia is there.
-            known &= check == UserCheck.NOT_A_USER || !NodePlace.isBelowUsers(path);
+            known &= check.isKnown(mapped) || !NodePlace.isBelowUsers(path);
         }
         if (!known) {
             mapped.getEvent().detail(DETAIL_PLACE_VERIFIED, Boolean.FALSE.toString());
@@ -236,7 +272,7 @@ final class NodeReader {
             if (check == UserCheck.USER) {
                 owner = path;
             }
-            known &= check != UserCheck.UNKNOWN || !NodePlace.isBelowUsers(path);
+            known &= check.isKnown(mapped) || !NodePlace.isBelowUsers(path);
         }
         if (!known) {
             // The line keeps the name that the path gives.
@@ -257,14 +293,25 @@ final class NodeReader {
     }
 
     private UserCheck readUserCheck(String path) {
-        if (session == null) {
-            return UserCheck.UNKNOWN;
+        try {
+            if (session != null) {
+                return userCheck(session.getNode(path).isNodeType(JcrEventMapper.TYPE_USER));
+            }
+        } catch (RepositoryException | RuntimeException e) {
+            LOGGER.debug("The session cannot read {}: a system session answers", path, e);
         }
         try {
-            return session.getNode(path).isNodeType(JcrEventMapper.TYPE_USER) ? UserCheck.USER : UserCheck.NOT_A_USER;
-        } catch (RepositoryException | RuntimeException e) {
+            return userCheck(userNodeTest.isUserNode(path));
+        } catch (PathNotFoundException e) {
+            LOGGER.debug("No node has the path {}", path, e);
+            return UserCheck.GONE;
+        } catch (RepositoryException | RuntimeException | LinkageError e) {
             LOGGER.debug("Cannot check that {} is the node of a user", path, e);
             return UserCheck.UNKNOWN;
         }
+    }
+
+    private static UserCheck userCheck(boolean isUserNode) {
+        return isUserNode ? UserCheck.USER : UserCheck.NOT_A_USER;
     }
 }

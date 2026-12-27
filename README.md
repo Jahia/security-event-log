@@ -263,11 +263,13 @@ Each user can write below their own node. A user can therefore create there a no
 of a group, of a user or of a role. The user chooses its name, for example `administrators`. Jahia
 does not use such a node as a group, a user or a role.
 
-The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path` and `actor` fields show where the node is and who
-wrote it. An alert rule on a group name must ignore a line with this field, or must test `path`.
+The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path`
+and `actor` fields show where the node is and who wrote it. An alert rule on a group name must
+ignore a line with this field, or must test `path`.
 
-When the session cannot read a parent folder of the node, the module cannot tell whether the node
-is below the node of a user. The event then has `detail.placeVerified` set to `false`.
+The module reads each parent folder of the node to find a user node. When the session of the user
+cannot read a folder, the module asks a system session for the type of this folder. When nothing can
+tell the type of a folder below `/users`, the event has `detail.placeVerified` set to `false`.
 
 #### A node at an unusual place
 
@@ -283,8 +285,9 @@ field gives the place. For an entry that is in no list, `path` is the path of th
 
 The `target` of an API token event is the nearest parent node that is a user. When the folder that
 holds the API token is not directly below that user, the event has `detail.unusualPlace` set to
-`true`. When no parent node is a user, the event has no `target`. When the session cannot read a
-parent node, `target` is the name that the path gives, and `detail.placeVerified` is `false`.
+`true`. When no parent node is a user, the event has no `target`. When the module cannot read the
+type of a parent node, `detail.placeVerified` is `false`. If it then found no user, `target` is the
+name that the path gives.
 
 #### The properties that Jahia writes at a login
 
@@ -736,7 +739,8 @@ that the module could not link to an HTTP request: examine it.
   not include the lines that waited, and the file gets no report of the later losses.
 - **Lost events.** A collector that cannot read or build an event counts it as lost, and the
   `AUDIT_EVENTS_LOST` event includes it. The count also includes an event on the login topic that
-  names no Jahia user. The count can be higher than the number of lost events.
+  names no Jahia user. The count can be higher than the number of lost events. For example, a stop can
+  interrupt a slow write whose line is already in the file.
   When the module cannot read the changes of one save of the repository, it counts each change of
   the save. When the configuration changes, the old writer has 5 seconds to write the lines that
   wait. The new writer reports the lines that still waited after that time. One write can still go on

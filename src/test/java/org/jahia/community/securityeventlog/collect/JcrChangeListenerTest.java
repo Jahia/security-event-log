@@ -44,6 +44,10 @@ public class JcrChangeListenerTest {
         listener.setEventLog(log);
         // The node type registry of Jahia does not run in a unit test: no type has a supertype here.
         listener.setTypeTest((type, supertype) -> false);
+        // A test that needs the answer of a system session gives its own.
+        listener.setUserNodeTest(path -> {
+            throw new RepositoryException("test: no system session");
+        });
         session = mock(JCRSessionWrapper.class);
     }
 
@@ -392,6 +396,56 @@ public class JcrChangeListenerTest {
         for (SecurityEvent event : log.events()) {
             assertEquals(event.getEventType(), "false", event.getDetail().get("placeVerified"));
             assertFalse(event.getDetail().containsKey("insideUserNode"));
+        }
+    }
+
+    @Test
+    public void asksASystemSessionForAFolderThatTheUserCannotRead() throws RepositoryException {
+        // A user without a role reads their own node, and not the folders above it.
+        when(node(BOB).isNodeType("jnt:user")).thenReturn(true);
+        node(BOB + "/tokens");
+        for (String folder : List.of("/users", "/users/ab", "/users/ab/cd")) {
+            when(session.getNode(folder)).thenThrow(new javax.jcr.PathNotFoundException("test"));
+        }
+        listener.setUserNodeTest(path -> false);
+
+        listener.onEvent(events(event(Event.PROPERTY_CHANGED, BOB + "/j:firstName", "bob", "jnt:user"),
+                event(Event.NODE_ADDED, BOB + "/tokens/ci", "bob", "patnt:token")));
+
+        assertEquals(2, log.events().size());
+        for (SecurityEvent event : log.events()) {
+            assertEquals("bob", event.getTarget());
+            assertFalse(event.getEventType(), event.getDetail().containsKey("placeVerified"));
+            assertFalse(event.getEventType(), event.getDetail().containsKey("insideUserNode"));
+        }
+    }
+
+    @Test
+    public void findsAUserNodeThatOnlyASystemSessionCanRead() throws RepositoryException {
+        when(session.getNode(BOB)).thenThrow(new javax.jcr.PathNotFoundException("test"));
+        listener.setUserNodeTest(BOB::equals);
+
+        listener.onEvent(events(event(Event.NODE_ADDED, BOB + "/administrators", "carol", "jnt:group")));
+
+        assertEquals("true", log.single().getDetail().get("insideUserNode"));
+    }
+
+    @Test
+    public void givesTheOwnerOfTheApiTokensThatADeletedUserHad() throws RepositoryException {
+        // The whole tree of the user is gone: only the changes of the save tell what it was.
+        when(session.getNode(org.mockito.ArgumentMatchers.startsWith(BOB))).thenThrow(new javax.jcr.PathNotFoundException("test"));
+        listener.setUserNodeTest(path -> {
+            throw new javax.jcr.PathNotFoundException(path);
+        });
+
+        listener.onEvent(events(event(Event.NODE_REMOVED, BOB + "/tokens/ci", "alice", "patnt:token"),
+                event(Event.NODE_REMOVED, BOB, "alice", "jnt:user")));
+
+        assertEquals(2, log.events().size());
+        for (SecurityEvent event : log.events()) {
+            assertEquals("bob", event.getTarget());
+            assertFalse(event.getEventType(), event.getDetail().containsKey("placeVerified"));
+            assertFalse(event.getEventType(), event.getDetail().containsKey("unusualPlace"));
         }
     }
 

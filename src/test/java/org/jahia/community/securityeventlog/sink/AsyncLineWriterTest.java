@@ -255,6 +255,63 @@ public class AsyncLineWriterTest {
         assertEquals(Long.valueOf(1), late.poll(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
     }
 
+    /** @return what the caller of stop got, and what came later, when the disk holds the loss report itself */
+    private static List<Long> lossesOfAStuckReport(boolean fails) throws InterruptedException {
+        StuckSink sink = new StuckSink(fails);
+        java.util.concurrent.BlockingQueue<Long> late = new ArrayBlockingQueue<>(10);
+        CountDownLatch closed = new CountDownLatch(1);
+        AsyncLineWriter writer = new AsyncLineWriter(new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                sink.write(line);
+            }
+
+            @Override
+            public void close() {
+                closed.countDown();
+            }
+        }, 10, count -> "lost " + count, late::add);
+        writer.countLost(3);
+        writer.start();
+        assertTrue(sink.entered.await(5, TimeUnit.SECONDS));
+        long atTheStop = writer.stop(1);
+        sink.disk.countDown();
+        assertTrue(closed.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+        Long later = fails ? late.poll(AWAIT_MILLIS, TimeUnit.MILLISECONDS) : late.poll();
+        return later == null ? List.of(atTheStop) : List.of(atTheStop, later);
+    }
+
+    @Test
+    public void countsALossOnceWhenItsReportEndsAfterTheStop() throws InterruptedException {
+        // The file reports the three events: nobody else may report them again.
+        assertEquals(List.of(0L), lossesOfAStuckReport(false));
+        assertEquals(List.of(0L, 3L), lossesOfAStuckReport(true));
+    }
+
+    @Test
+    public void countsAReportThatTheSinkCouldNotWriteBeforeItsEnd() {
+        AsyncLineWriter writer = new AsyncLineWriter(new LineSink() {
+            @Override
+            public void write(String line) {
+                // the line is in the file
+            }
+
+            @Override
+            public int pendingReports() {
+                return 1;
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        }, 10, count -> "lost " + count);
+        writer.start();
+        writer.offer("one");
+
+        assertEquals(1, writer.stop(5_000));
+    }
+
     @Test
     public void givesNoLateLossWhenTheWriteEndsWell() throws InterruptedException {
         StuckSink sink = new StuckSink(false);
