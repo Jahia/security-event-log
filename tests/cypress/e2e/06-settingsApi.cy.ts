@@ -1,5 +1,5 @@
 import {createUser, deleteUser, grantRoles} from '@jahia/cypress';
-import {currentLine, eventsLike, findEvent, parseEvents, randomSecret, readLog} from '../utils/securityEvents';
+import {currentLine, eventsLike, expectAbsentFromLog, findEvent, parseEvents, randomSecret, readLog} from '../utils/securityEvents';
 import {
     editableValues,
     nodeTypeAt,
@@ -132,6 +132,40 @@ describe('The GraphQL API of the settings', () => {
         });
     });
 
+    it('records a rule without the value of its condition, and a list that a save empties', () => {
+        const value = randomSecret();
+        cy.apolloClient(admin);
+
+        saveSettings({watchedRequests: ['TOOL_CALL:GET:/modules/caf%C3%A9?mode=first']}).then(answer => {
+            expect(answer.value.saved).to.equal(true);
+        });
+        saveSettings({watchedRequests: [`TOOL_CALL:GET:/modules/caf%C3%A9?mode=${value}`]}).then(answer => {
+            expect(answer.value.saved).to.equal(true);
+        });
+        // The module applies the rule in another thread. Nothing shows the end of it to a client.
+        // eslint-disable-next-line cypress/no-unnecessary-waiting
+        cy.wait(settleMs);
+        cy.request({url: `/modules/caf%C3%A9?mode=${value}`, failOnStatusCode: false, log: false});
+        findEvent(start, {eventType: 'TOOL_CALL', source: 'request'});
+        saveSettings({watchedRequests: []}).then(answer => {
+            expect(answer.value.saved).to.equal(true);
+        });
+
+        // The third save must be in the file before the read.
+        // eslint-disable-next-line cypress/no-unnecessary-waiting
+        cy.wait(settleMs);
+        readLog(start).then(snapshot => {
+            const saves = eventsLike(parseEvents(snapshot), {eventType: 'AUDIT_LOG_SETTINGS_SAVED'});
+            const rule = 'TOOL_CALL:GET:/modules/caf%C3%A9?mode';
+            expect(saves, 'saves').to.have.length(3);
+            expect(saves[1].detail['old.watchedRequests']).to.deep.equal([rule]);
+            expect(saves[1].detail['new.watchedRequests']).to.deep.equal([rule]);
+            expect(saves[1].detail.changedConditions).to.deep.equal([rule]);
+            expect(saves[2].detail['new.watchedRequests']).to.deep.equal([]);
+        });
+        expectAbsentFromLog({'the value of the condition': value});
+    });
+
     it('changes nothing and records nothing when the values are the stored ones', () => {
         cy.apolloClient(admin);
 
@@ -158,7 +192,7 @@ describe('The GraphQL API of the settings', () => {
             queueSize: 500,
             clientIpHeader: 'X Forwarded For',
             trustedProxies: ['10.0.0.0/8', 'proxy.local', '0.0.0.0/0'],
-            watchedRequests: ['lower:GET:/x', placeholder]
+            watchedRequests: ['lower:GET:/x', placeholder, 'LOGIN_SUCCESS:GET:/x', 'TOOL_CALL:GET:/x%2']
         }).then(answer => {
             expect(answer.errors).to.deep.equal([]);
             expect(answer.value.saved).to.equal(false);
@@ -169,6 +203,9 @@ describe('The GraphQL API of the settings', () => {
             expect(answer.value.errors).to.deep.include({key: 'trustedProxies', item: '0.0.0.0/0'});
             expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: 'lower:GET:/x'});
             expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: placeholder});
+            // The module writes this type itself, and the escape of the other rule has one digit.
+            expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: 'LOGIN_SUCCESS:GET:/x'});
+            expect(answer.value.errors).to.deep.include({key: 'watchedRequests', item: 'TOOL_CALL:GET:/x%2'});
         });
 
         readSettings().then(answer => {
