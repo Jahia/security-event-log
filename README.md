@@ -770,8 +770,8 @@ that the module could not link to an HTTP request: examine it.
 - **Writer start.** A change of the configuration creates a new writer thread. If the thread cannot
   start, for example because the system cannot create a thread, the module accepts events that
   nobody writes. These events are lost. The module counts them at the next change of the
-  configuration, and the new writer reports them. The module writes no error of its own for this
-  case.
+  configuration, and the new writer reports them. Until that change, the module writes no error of
+  its own.
 - **Names of secrets.** The rule of [Names of secrets](#names-of-secrets) uses lists, and a list can
   never be complete. Some names of one word and some synonyms still pass, for example
   `currentpass`, `pswd`, `creds` and `privKey`. The module that posts an event stays responsible:
