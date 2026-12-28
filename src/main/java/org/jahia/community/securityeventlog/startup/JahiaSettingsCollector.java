@@ -15,11 +15,15 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 /**
  * Records the settings of Jahia that changed since the last start: the ones that Jahia read from
@@ -27,8 +31,8 @@ import java.util.TreeMap;
  * and never a value: a setting can hold a password.
  * <p>
  * Jahia reads its settings when it starts, so one comparison at the start of the module is enough. The
- * event is recorded before the new reference is saved. A stop between the two repeats the event at the
- * next start, and loses no change.
+ * new reference is saved only when the events are in the file of the log. When they are lost, the next
+ * start finds the same changes again.
  */
 @Component(service = {}, immediate = true)
 public class JahiaSettingsCollector {
@@ -57,18 +61,23 @@ public class JahiaSettingsCollector {
         try {
             SettingsBean jahia = SettingsBean.getInstance();
             Path folder = Paths.get(jahia.getJahiaVarDiskPath(), FOLDER);
-            compare(textsOf(jahia.getPropertiesFile()), new ReferenceFile(folder, System.getProperty(NODE_PROPERTY)));
+            compare(textsOf(jahia.getPropertiesFile(), jahia::getPropertyValue), new ReferenceFile(folder, System.getProperty(NODE_PROPERTY)));
         } catch (RuntimeException | LinkageError e) {
             // The other collectors must work even if this one cannot.
             losses.lose("the comparison of the settings of Jahia", e);
         }
     }
 
-    /** @return a copy of the settings: Jahia can change the object */
-    static Map<String, String> textsOf(Properties properties) {
+    /**
+     * @param properties the settings of Jahia
+     * @param reader     gives the value that Jahia uses, with the system properties that it names
+     * @return a copy of the settings: Jahia can change the object
+     */
+    static Map<String, String> textsOf(Properties properties, UnaryOperator<String> reader) {
         Map<String, String> settings = new TreeMap<>();
         for (String name : properties.stringPropertyNames()) {
-            settings.put(name, properties.getProperty(name));
+            String value = reader.apply(name);
+            settings.put(name, value == null ? "" : value);
         }
         return settings;
     }
@@ -94,30 +103,48 @@ public class JahiaSettingsCollector {
         }
         SettingsChanges changes = old.changesTo(settings);
         if (!changes.isEmpty()) {
-            eventLog.recordEvent(eventOf(changes));
-            save(settings, file);
+            record(eventsOf(changes), () -> save(settings, file));
         }
     }
 
-    private static SecurityEvent eventOf(SettingsChanges changes) {
-        SecurityEvent.Builder event = event(EVENT_CHANGED);
-        list(event, "added", changes.getAdded());
-        list(event, "changed", changes.getChanged());
-        list(event, "removed", changes.getRemoved());
-        return event.build();
+    /** Records the events, and runs the action when all of them are in the file. */
+    private void record(List<SecurityEvent> events, Runnable whenAllWritten) {
+        AtomicInteger missing = new AtomicInteger(events.size());
+        for (SecurityEvent event : events) {
+            eventLog.recordEvent(event, () -> {
+                if (missing.decrementAndGet() == 0) {
+                    whenAllWritten.run();
+                }
+            });
+        }
     }
 
-    /** The line cuts a long list, so the event gives the number of names too. */
-    private static void list(SecurityEvent.Builder event, String name, List<String> settings) {
-        event.detail(name + "Count", Integer.toString(settings.size())).detailList(name, settings);
+    /** One event, or more when the names are too many for one line. Each event gives the full numbers. */
+    private static List<SecurityEvent> eventsOf(SettingsChanges changes) {
+        List<SettingsChanges> parts = changes.parts();
+        List<SecurityEvent> events = new ArrayList<>();
+        for (SettingsChanges part : parts) {
+            SecurityEvent.Builder event = event(EVENT_CHANGED)
+                    .detail("addedCount", Integer.toString(changes.getAdded().size()))
+                    .detail("changedCount", Integer.toString(changes.getChanged().size()))
+                    .detail("removedCount", Integer.toString(changes.getRemoved().size()));
+            if (parts.size() > 1) {
+                event.detail("part", Integer.toString(events.size() + 1)).detail("parts", Integer.toString(parts.size()));
+            }
+            events.add(event.detailList("added", part.getAdded())
+                    .detailList("changed", part.getChanged())
+                    .detailList("removed", part.getRemoved())
+                    .build());
+        }
+        return events;
     }
 
     private void createReference(Map<String, String> settings, ReferenceFile file, String reason) {
-        eventLog.recordEvent(event(EVENT_REFERENCE_CREATED)
+        SecurityEvent event = event(EVENT_REFERENCE_CREATED)
                 .reason(reason)
                 .detail("settingsCount", Integer.toString(settings.size()))
-                .build());
-        save(settings, file);
+                .build();
+        record(Collections.singletonList(event), () -> save(settings, file));
     }
 
     private void save(Map<String, String> settings, ReferenceFile file) {

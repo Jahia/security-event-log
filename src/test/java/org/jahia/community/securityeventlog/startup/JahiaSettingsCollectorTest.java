@@ -3,6 +3,7 @@ package org.jahia.community.securityeventlog.startup;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.RecordingLog;
 import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.community.securityeventlog.json.EventJson;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -161,7 +163,7 @@ public class JahiaSettingsCollectorTest {
         startWith(other, new ReferenceFile(folder, "../node 2"));
 
         assertEquals("JAHIA_SETTINGS_REFERENCE_CREATED", other.single().getEventType());
-        assertEquals(folder.resolve("jahia-settings-___node_2.properties"),
+        assertEquals(folder.resolve("jahia-settings-.._node_2.properties"),
                 new ReferenceFile(folder, "../node 2").getPath());
         assertEquals(folder.resolve("jahia-settings-standalone.properties"), new ReferenceFile(folder, null).getPath());
     }
@@ -184,7 +186,75 @@ public class JahiaSettingsCollectorTest {
         properties.setProperty("own", "2");
         properties.put("notAText", 3);
 
-        assertEquals(Map.of("fromDefaults", "1", "own", "2"), JahiaSettingsCollector.textsOf(properties));
+        assertEquals(Map.of("fromDefaults", "1", "own", "2"), JahiaSettingsCollector.textsOf(properties, properties::getProperty));
+    }
+
+    @Test
+    public void comparesTheValueThatJahiaUsesAndNotItsPlaceholder() {
+        Properties properties = new Properties();
+        properties.setProperty("folder", "${a.system.property}");
+
+        assertEquals(Map.of("folder", "/data"), JahiaSettingsCollector.textsOf(properties, name -> "/data"));
+        assertEquals(Map.of("folder", ""), JahiaSettingsCollector.textsOf(properties, name -> null));
+    }
+
+    @Test
+    public void aChangeWhoseEventIsLostIsReportedAgain() {
+        start();
+        settings.put("operatingMode", "development");
+        RecordingLog full = new RecordingLog();
+        full.stopWriting();
+        startWith(full, file);
+        assertEquals(1, full.events().size());
+
+        assertEquals("JAHIA_SETTINGS_CHANGED", start().single().getEventType());
+        assertTrue(start().events().isEmpty());
+    }
+
+    @Test
+    public void severalEventsGiveEveryNameWhenOneLineCannot() {
+        start();
+        for (int i = 0; i < 150; i++) {
+            settings.put(String.format("a.new.setting.with.a.rather.long.name.%03d", i), "1");
+        }
+        settings.remove("smtp.other");
+
+        List<SecurityEvent> events = start().events();
+
+        List<String> names = events.stream()
+                .flatMap(event -> event.getDetailLists().getOrDefault("added", List.of()).stream())
+                .collect(Collectors.toList());
+        assertEquals(150, names.size());
+        assertEquals("smtp.other", events.get(events.size() - 1).getDetailLists().get("removed").get(0));
+        for (SecurityEvent event : events) {
+            assertEquals("150", event.getDetail().get("addedCount"));
+            assertEquals(Integer.toString(events.size()), event.getDetail().get("parts"));
+            assertFalse(EventJson.toLine(event.toBuilder().timestamp(Instant.EPOCH).build(), "id", "node")
+                    .contains("truncated"));
+        }
+        assertTrue(start().events().isEmpty());
+    }
+
+    @Test
+    public void aLinkToAFolderWorks() throws IOException {
+        Path real = disk.newFolder("elsewhere").toPath();
+        Files.createSymbolicLink(folder, real);
+
+        assertEquals("no_reference", start().single().getReason());
+        assertTrue(start().events().isEmpty());
+    }
+
+    @Test
+    public void aFolderInThePlaceOfTheFileIsAFailureAndLeavesNoTemporaryFile() throws IOException {
+        Files.createDirectories(file.getPath().resolve("something"));
+
+        List<SecurityEvent> events = start().events();
+
+        assertEquals("unreadable_reference", events.get(0).getReason());
+        assertEquals("reference_not_saved", events.get(1).getReason());
+        try (Stream<Path> files = Files.list(folder)) {
+            assertEquals(1, files.count());
+        }
     }
 
     @Test

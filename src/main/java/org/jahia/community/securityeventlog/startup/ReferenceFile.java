@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 /** The file that keeps the reference of the settings of one Jahia node between two starts. */
 final class ReferenceFile {
 
-    private static final Pattern UNSAFE_IN_A_NAME = Pattern.compile("[^A-Za-z0-9_-]");
+    private static final Pattern UNSAFE_IN_A_NAME = Pattern.compile("[^A-Za-z0-9._-]");
     private static final int MAX_NODE_LENGTH = 100;
     private static final String NO_NODE = "standalone";
 
@@ -46,6 +46,10 @@ final class ReferenceFile {
      * @throws IOException when the file cannot be read, or does not hold a reference
      */
     Optional<SettingsReference> read() throws IOException {
+        if (Files.exists(file) && !Files.isRegularFile(file)) {
+            // The read of a pipe or of a device might never end.
+            throw new IOException("The reference of the settings is not a file");
+        }
         Properties entries = new Properties();
         try (InputStream in = Files.newInputStream(file)) {
             entries.load(in);
@@ -57,9 +61,15 @@ final class ReferenceFile {
         return Optional.of(SettingsReference.fromProperties(entries));
     }
 
-    /** Replaces the file in one step: a stop of Jahia leaves the old file or the new one, never a part. */
+    /**
+     * Replaces the file, in one step where the disk can do it: a stop of Jahia then leaves the old file
+     * or the new one, never a part.
+     */
     void write(SettingsReference reference) throws IOException {
-        Files.createDirectories(file.getParent());
+        if (!Files.isDirectory(file.getParent())) {
+            // Java 11 refuses to "create" a link to a folder that exists.
+            Files.createDirectories(file.getParent());
+        }
         // On a POSIX system, only the user of Jahia can read a temporary file.
         Path temporary = Files.createTempFile(file.getParent(), "jahia-settings-", ".tmp");
         try {

@@ -165,6 +165,11 @@ public class SecurityEventLogImpl implements SecurityEventLog {
      */
     @Override
     public void recordEvent(SecurityEvent event) {
+        recordEvent(event, null);
+    }
+
+    @Override
+    public void recordEvent(SecurityEvent event, Runnable whenWritten) {
         if (event == null) {
             return;
         }
@@ -172,7 +177,7 @@ public class SecurityEventLogImpl implements SecurityEventLog {
         try {
             State current = state.get();
             if (current.writer != null) {
-                offer(current.writer, event);
+                offer(current.writer, event, whenWritten);
             } else if (!current.settings.isEnabled() && isAboutTheLog(event)) {
                 hold(event);
             }
@@ -259,9 +264,14 @@ public class SecurityEventLogImpl implements SecurityEventLog {
     }
 
     /** An event whose line cannot be built is counted as lost: the failure never goes to the caller. */
-    private void offer(AsyncLineWriter writer, SecurityEvent event) {
+    private void offer(AsyncLineWriter writer, SecurityEvent event, Runnable whenWritten) {
         try {
-            writer.offer(lineOf(event));
+            String line = lineOf(event);
+            if (whenWritten == null) {
+                writer.offer(line);
+            } else {
+                writer.offer(line, whenWritten);
+            }
         } catch (RuntimeException e) {
             writer.countLost();
             long now = clock.millis();

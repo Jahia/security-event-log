@@ -12,10 +12,24 @@ public final class RecordingLog implements SecurityEventLog {
     private final List<SecurityEvent> events = new ArrayList<>();
     private Settings settings = Settings.parse(null);
     private int losses;
+    private boolean writes = true;
 
     @Override
     public void recordEvent(SecurityEvent event) {
         events.add(event);
+    }
+
+    @Override
+    public void recordEvent(SecurityEvent event, Runnable whenWritten) {
+        recordEvent(event);
+        if (writes) {
+            whenWritten.run();
+        }
+    }
+
+    /** From now on, the log takes the events and never writes them, as on a full disk. */
+    public void stopWriting() {
+        writes = false;
     }
 
     @Override

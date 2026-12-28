@@ -338,7 +338,7 @@ not exist and for a node that the session cannot read.
 | `MODULE_STARTED`, `MODULE_STOPPED` | A bundle was started or stopped after the start of Jahia. | 8.32 Change management |
 | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED` | An OSGi configuration was created, changed or deleted. The `target` field is its PID. | 8.9 Configuration management |
 | `JAHIA_SETTINGS_CHANGED` | At the start, a setting of Jahia is not the same as at the last start. [The settings of Jahia](#the-settings-of-jahia) gives the details. | 8.9 Configuration management |
-| `JAHIA_SETTINGS_REFERENCE_CREATED` | At the start, the module had no settings to compare with, and saved the current ones as the reference. | 8.9 Configuration management |
+| `JAHIA_SETTINGS_REFERENCE_CREATED` | At the start, the module had no settings to compare with, or it could not save the current ones as the reference. | 8.9 Configuration management |
 | `PROVISIONING_API_CALL` | A client sent a `POST` request to the provisioning API. | 8.18 Use of privileged utility programs |
 | `GROOVY_CONSOLE_EXECUTION` | A client asked the Groovy console of the tools to run a script, with any HTTP method. | 8.18 Use of privileged utility programs |
 
@@ -363,9 +363,13 @@ module then compares them with the settings of the last start. When at least one
 same, the module records one `JAHIA_SETTINGS_CHANGED` event. When nothing changed, there is no event.
 
 The event gives the names of the settings, and never their values. The lists `detail.added`,
-`detail.changed` and `detail.removed` hold the names. A list can be cut, as
-[The fields of a line](#the-fields-of-a-line) describes. The fields `detail.addedCount`,
-`detail.changedCount` and `detail.removedCount` always give the full numbers.
+`detail.changed` and `detail.removed` hold the names. The fields `detail.addedCount`,
+`detail.changedCount` and `detail.removedCount` give their numbers. When one line cannot hold all the
+names, the module records several events. Each event then has the fields `detail.part` and
+`detail.parts`, and gives the numbers of the whole change.
+
+The module saves the new settings only when the events are in the log file. If Jahia stops before that,
+or if the disk is full, the next start reports the same changes again.
 
 The module compares the settings that Jahia uses, and not the text of the files. This has three effects:
 
@@ -379,13 +383,12 @@ its value. The reference is the file `security-event-log/jahia-settings-<node>.p
 folder of Jahia (`digital-factory-data`). Each node of a cluster has its own file, and the `node` field
 of the event names the node. An update of the module keeps the file.
 
-The event `JAHIA_SETTINGS_REFERENCE_CREATED` tells that the module could not compare the settings. Its
-`reason` field has one of these values:
+The `reason` field of the event `JAHIA_SETTINGS_REFERENCE_CREATED` has one of these values:
 
 | Reason | Meaning |
 | -- | -- |
-| `no_reference` | There was no file. This is normal at the first start of the module. At a later start, someone removed the file, or the data folder is new, as in a new Docker container with no volume. |
-| `unreadable_reference` | The file was there, but the module could not read it. |
+| `no_reference` | There was no file. This is normal at the first start of the module. At a later start, it has another cause: someone removed the file, the node has a new identifier, or the data folder is new, as in a new Docker container with no volume. The module could not compare the settings. |
+| `unreadable_reference` | The file was there, but the module could not read it. The module could not compare the settings. |
 | `reference_not_saved` | The module could not write the file, and the `outcome` is `failure`. The next start then compares with an older start, or finds no file. |
 
 Treat a `JAHIA_SETTINGS_REFERENCE_CREATED` event that you do not expect as a possible change of the
@@ -830,9 +833,13 @@ that the module could not link to an HTTP request: examine it.
   It has no `actor`, because the module cannot know who changed the file. While `enabled` is `false`,
   the module compares nothing and keeps the reference. The next start with `enabled` set to `true`
   reports the changes.
+- **Names of the settings.** A line that is wrong in a properties file can give a wrong name. For
+  example, a value on two lines needs a `\` at the end of the first line. Without it, Jahia reads the
+  second line as another setting, and the start of that line is in the log as a name.
 - **Reference of the settings.** The reference file holds the key of its hashes. A person who reads the
   file can try to guess a short password, so protect the file and its backups as you protect
-  `jahia.properties`. Only the user of Jahia can read the file. A person who can write to the data
+  `jahia.properties`. On Linux and macOS, only the user of Jahia can read the file. On Windows, the file
+  has the permissions of its folder. A person who can write to the data
   folder can also replace the reference. The event does not replace a file integrity tool, such as AIDE
   or Tripwire.
 - **System sessions.** Jahia makes some changes with a system session, for example the removal of
@@ -876,7 +883,7 @@ that the module could not link to an HTTP request: examine it.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 403 tests, and JaCoCo reports a
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 409 tests, and JaCoCo reports a
 line coverage of 97.2 %. The same command runs the 67 tests of the administration screen with
 Vitest, which reports a line coverage of 99.6 %.
 
