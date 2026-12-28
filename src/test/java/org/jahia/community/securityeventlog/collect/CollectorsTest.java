@@ -183,6 +183,21 @@ public class CollectorsTest {
     }
 
     @Test
+    public void timestampThatTheEventAdminAddsIsNotAnIgnoredProperty() {
+        // The Event Admin service of Jahia adds the time in milliseconds to each event that has none.
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("actor", "alice");
+        properties.put("timestamp", 1_798_466_400_000L);
+
+        externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "MFA_CHECK_SUCCESS", properties));
+
+        SecurityEvent event = log.single();
+        assertNull(event.getTimestamp());
+        assertNull(event.getDetailLists().get(ExternalEventHandler.DETAIL_IGNORED));
+        assertNull(event.getDetail().get("timestamp"));
+    }
+
+    @Test
     public void neverTurnsAnObjectPropertyIntoText() {
         Map<String, Object> properties = new HashMap<>();
         properties.put("request", request("203.0.113.9"));

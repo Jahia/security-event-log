@@ -133,8 +133,10 @@ public class ExternalEventHandler implements EventHandler {
         if (timestamp != null) {
             // The producer chose the time of the event: the line also gives the time of its arrival.
             builder.timestamp(timestamp).detail(DETAIL_RECEIVED_AT, EventJson.formatTimestamp(Instant.now()));
-        } else if (givenTime != null) {
-            // The line has the time of its arrival, and says that it did not use the time of the producer.
+        } else if (givenTime != null && !(event.getProperty(PROP_TIMESTAMP) instanceof Number)) {
+            // A number is not from the producer: the Event Admin service of Jahia adds the time in
+            // milliseconds to each event that has none. For any other value, the line has the time of its
+            // arrival, and says that it did not use the time of the producer.
             ignored.add(PROP_TIMESTAMP);
         }
         addOutcome(event, builder, ignored);
