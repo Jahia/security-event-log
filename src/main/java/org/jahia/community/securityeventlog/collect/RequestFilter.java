@@ -2,6 +2,7 @@ package org.jahia.community.securityeventlog.collect;
 
 import org.jahia.bin.filters.AbstractServletFilter;
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
@@ -15,6 +16,8 @@ import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.servlet.AsyncEvent;
+import javax.servlet.AsyncListener;
 import javax.servlet.FilterChain;
 import javax.servlet.FilterConfig;
 import javax.servlet.ServletException;
@@ -49,8 +52,11 @@ public class RequestFilter extends AbstractServletFilter {
     private static final int FIRST_ERROR_STATUS = 400;
     private static final int STATUS_UNAUTHORIZED = 401;
     private static final int STATUS_FORBIDDEN = 403;
+    /** The request ended with an exception: the container chooses the status later. */
+    private static final int STATUS_EXCEPTION = -1;
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
 
     public RequestFilter() {
         setFilterName("SecurityEventLogRequestFilter");
@@ -62,6 +68,7 @@ public class RequestFilter extends AbstractServletFilter {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     @Override
@@ -81,37 +88,88 @@ public class RequestFilter extends AbstractServletFilter {
             chain.doFilter(servletRequest, servletResponse);
             return;
         }
-        HttpServletRequest request = (HttpServletRequest) servletRequest;
-        Settings settings = eventLog.settings();
-        String path = pathOf(request);
-        // The parameters are read after the chain, so that Jahia reads the body of the request first.
-        boolean mayBeWatched = settings.findWatched(request.getMethod(), path) != null;
-        RequestContext previous = RequestContext.open(request, ClientIpResolver.resolveSafely(request, settings), null);
+        Visit visit = open((HttpServletRequest) servletRequest);
         boolean completed = false;
         try {
             chain.doFilter(servletRequest, servletResponse);
             completed = true;
         } finally {
-            try {
-                if (mayBeWatched) {
-                    recordSafely(settings, request, path, completed ? statusOf(servletResponse) : -1);
-                }
-            } finally {
-                RequestContext.restore(previous);
-            }
+            close(visit, servletResponse, completed);
         }
     }
 
-    private void recordSafely(Settings settings, HttpServletRequest request, String path, int status) {
+    /**
+     * Sets the context of the request, and finds out whether a rule can match the request. The
+     * parameters are read after the chain, so that Jahia reads the body of the request first.
+     *
+     * @return the visit of the request, or null when the module cannot follow the request
+     */
+    @SuppressWarnings("java:S1181") // The Error is caught on purpose: a failure of the log never fails the request.
+    private Visit open(HttpServletRequest request) {
         try {
-            WatchedRequest watched = settings.findWatched(request.getMethod(), path, request::getParameter);
-            if (watched != null) {
-                recordWatched(watched, request, path, status);
+            Settings settings = eventLog.settings();
+            String path = pathOf(request);
+            boolean mayBeWatched = settings.findWatched(request.getMethod(), path) != null;
+            String clientIp = ClientIpResolver.resolveSafely(request, settings);
+            Visit visit = new Visit(request, path, mayBeWatched ? settings : null, RequestContext.current());
+            RequestContext.open(request, clientIp, null);
+            return visit;
+        } catch (RuntimeException | Error e) {
+            losses.lose("a request", e);
+            return null;
+        }
+    }
+
+    /**
+     * Records the request when a rule matches it, and puts back the context of the thread. Nothing
+     * leaves this method, so the exception of the request always reaches the container.
+     */
+    @SuppressWarnings("java:S1181") // The Error is caught on purpose: see above.
+    private void close(Visit visit, ServletResponse response, boolean completed) {
+        if (visit == null) {
+            return;
+        }
+        try {
+            if (visit.settings != null && !(completed && recordsAtTheEnd(visit, response))) {
+                record(visit, completed ? statusOf(response) : STATUS_EXCEPTION);
             }
-        } catch (RuntimeException e) {
-            // A failure of the log must never fail the request, or replace the exception of the request.
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record the request {} in the security event log: the event is counted as lost", path, e);
+        } catch (RuntimeException | Error e) {
+            losses.lose("the request " + visit.path, e);
+        } finally {
+            RequestContext.restore(visit.previous);
+        }
+    }
+
+    /**
+     * An asynchronous request goes on after the chain: its status is known when the container ends it.
+     *
+     * @return true when a listener records the request at its end, false when the request is over
+     */
+    private boolean recordsAtTheEnd(Visit visit, ServletResponse response) {
+        if (!visit.request.isAsyncStarted()) {
+            return false;
+        }
+        try {
+            visit.request.getAsyncContext().addListener(new EndOfRequest(visit, response, RequestContext.current()));
+            return true;
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The asynchronous request {} is already over", visit.path, e);
+            return false;
+        }
+    }
+
+    private void record(Visit visit, int status) {
+        try {
+            HttpServletRequest request = visit.request;
+            WatchedRequest watched = visit.settings.findWatched(request.getMethod(), visit.path, request::getParameter);
+            if (watched != null) {
+                recordWatched(watched, request, visit.path, status);
+            }
+        } catch (LinkageError e) {
+            // The usual cause is a request that stopped or replaced the module: this bundle can then load
+            // no class that it did not use before, and its log has no file any more. The count of lost
+            // events is for the other causes, and the server log keeps the trace of the call.
+            losses.lose("the request " + visit.request.getMethod() + ' ' + visit.path + ", which probably stopped or replaced the module,", e);
         }
     }
 
@@ -127,7 +185,7 @@ public class RequestFilter extends AbstractServletFilter {
                 .path(path)
                 .sessionRef(SessionRef.of(request))
                 .detail("method", request.getMethod());
-        if (status >= 0) {
+        if (status != STATUS_EXCEPTION) {
             event.detail("status", Integer.toString(status));
         }
         if (earlyUser != null) {
@@ -164,5 +222,70 @@ public class RequestFilter extends AbstractServletFilter {
 
     private static boolean isRedirect(int status) {
         return status >= FIRST_REDIRECT_STATUS && status < FIRST_ERROR_STATUS;
+    }
+
+    /** What the filter knows of one request from its start to its end. */
+    private static final class Visit {
+
+        private final HttpServletRequest request;
+        private final String path;
+        /** The settings at the start of the request, or null when no rule can match the request. */
+        private final Settings settings;
+        /** The context of the thread before the request, possibly null. */
+        private final RequestContext previous;
+
+        Visit(HttpServletRequest request, String path, Settings settings, RequestContext previous) {
+            this.request = request;
+            this.path = path;
+            this.settings = settings;
+            this.previous = previous;
+        }
+    }
+
+    /**
+     * Records an asynchronous request when the container ends it. The container can call the listener
+     * on any thread, so the listener gives the context of the request to that thread for one line.
+     */
+    private final class EndOfRequest implements AsyncListener {
+
+        private final Visit visit;
+        private final ServletResponse response;
+        private final RequestContext context;
+
+        EndOfRequest(Visit visit, ServletResponse response, RequestContext context) {
+            this.visit = visit;
+            this.response = response;
+            this.context = context;
+        }
+
+        @Override
+        @SuppressWarnings("java:S1181") // The Error is caught on purpose, and counted: see close().
+        public void onComplete(AsyncEvent event) {
+            RequestContext ofThread = RequestContext.current();
+            RequestContext.restore(context);
+            try {
+                record(visit, statusOf(response));
+            } catch (RuntimeException | Error e) {
+                losses.lose("the request " + visit.path, e);
+            } finally {
+                RequestContext.restore(ofThread);
+            }
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+            // The container still ends the request, with the status of the timeout.
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+            // The container still ends the request, with the status of the error.
+        }
+
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+            // The container forgets the listeners when the request starts another asynchronous part.
+            event.getAsyncContext().addListener(this);
+        }
     }
 }

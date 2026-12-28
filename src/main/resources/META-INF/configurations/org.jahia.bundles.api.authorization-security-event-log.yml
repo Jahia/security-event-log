@@ -1,0 +1,23 @@
+# default configuration - won't be overridden
+# Opens the GraphQL fields of the module to the users who have the permission securityEventLogAdmin
+# on the root of the repository. Each field also checks the permission itself. The scope applies to a
+# request from the Jahia server itself (origin: hosted), as the default graphql scope of Jahia does.
+# A caller from another origin needs a personal API token that carries this scope.
+security-event-log:
+  description: The GraphQL API of the Security Event Log module
+  metadata:
+    visible: true
+  auto_apply:
+    - origin: hosted
+  constraints:
+    - user_permission: securityEventLogAdmin
+      path: /
+  grants:
+    - api: graphql.Query.securityEventLog
+    - api: graphql.Mutation.securityEventLog
+    - api: graphql.SecurityEventLogQuery
+    - api: graphql.SecurityEventLogMutation
+    - api: graphql.SecurityEventLogSettings
+    - api: graphql.SecurityEventLogNumberLimit
+    - api: graphql.SecurityEventLogSaveResult
+    - api: graphql.SecurityEventLogSettingsError

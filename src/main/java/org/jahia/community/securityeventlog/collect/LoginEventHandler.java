@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.collect;
 
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.context.ClientIpResolver;
@@ -38,11 +39,13 @@ public class LoginEventHandler implements EventHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(LoginEventHandler.class);
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
     private Supplier<String> currentUser = CurrentUser::name;
 
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     /** For the tests. */
@@ -63,15 +66,16 @@ public class LoginEventHandler implements EventHandler {
             } else if (TOPIC_LOGOUT.equals(event.getTopic())) {
                 recordLogout(event);
             }
-        } catch (RuntimeException e) {
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record a login or a logout in the security event log: the event is counted as lost", e);
+        } catch (RuntimeException | LinkageError e) {
+            losses.lose("a login or a logout", e);
         }
     }
 
     private void recordLogin(Event event) {
         Object user = event.getProperty("user");
         if (!(user instanceof JahiaUser)) {
+            // The core always gives the user. This login has no name to record, so the module counts it.
+            losses.lose("an event on the login topic that has no Jahia user", null);
             return;
         }
         JahiaUser jahiaUser = (JahiaUser) user;

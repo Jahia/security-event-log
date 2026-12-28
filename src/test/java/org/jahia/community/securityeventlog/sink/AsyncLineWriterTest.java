@@ -197,6 +197,148 @@ public class AsyncLineWriterTest {
         assertTrue(sink.closedOnce.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
     }
 
+    /** A sink whose write goes on until the test releases it, also when the thread is interrupted. */
+    private static final class StuckSink implements LineSink {
+
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch disk = new CountDownLatch(1);
+        private final AtomicBoolean abandoned = new AtomicBoolean();
+        private final boolean fails;
+
+        StuckSink(boolean fails) {
+            this.fails = fails;
+        }
+
+        @Override
+        public void write(String line) throws IOException {
+            entered.countDown();
+            boolean answered = false;
+            while (!answered) {
+                try {
+                    answered = disk.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    // A file system call can ignore the interrupt.
+                }
+            }
+            if (fails) {
+                throw new IOException("test: the write failed at last");
+            }
+        }
+
+        @Override
+        public void abandon() {
+            abandoned.set(true);
+        }
+
+        @Override
+        public void close() {
+            // nothing to release
+        }
+    }
+
+    @Test
+    public void givesTheLossOfAWriteThatFailsAfterTheStop() throws InterruptedException {
+        StuckSink sink = new StuckSink(true);
+        java.util.concurrent.BlockingQueue<Long> late = new ArrayBlockingQueue<>(10);
+        AsyncLineWriter writer = new AsyncLineWriter(sink, 10, count -> "lost " + count, late::add);
+        writer.start();
+        writer.offer("one");
+        assertTrue(sink.entered.await(5, TimeUnit.SECONDS));
+        writer.offer("two");
+
+        // The line that waits is lost. Nobody knows yet what becomes of the write.
+        assertEquals(1, writer.stop(1));
+        assertTrue(sink.abandoned.get());
+        assertTrue(late.isEmpty());
+        sink.disk.countDown();
+
+        assertEquals(Long.valueOf(1), late.poll(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+    }
+
+    /** @return what the caller of stop got, and what came later, when the disk holds the loss report itself */
+    private static List<Long> lossesOfAStuckReport(boolean fails) throws InterruptedException {
+        StuckSink sink = new StuckSink(fails);
+        java.util.concurrent.BlockingQueue<Long> late = new ArrayBlockingQueue<>(10);
+        CountDownLatch closed = new CountDownLatch(1);
+        AsyncLineWriter writer = new AsyncLineWriter(new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                sink.write(line);
+            }
+
+            @Override
+            public void close() {
+                closed.countDown();
+            }
+        }, 10, count -> "lost " + count, late::add);
+        writer.countLost(3);
+        writer.start();
+        assertTrue(sink.entered.await(5, TimeUnit.SECONDS));
+        long atTheStop = writer.stop(1);
+        sink.disk.countDown();
+        assertTrue(closed.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+        Long later = fails ? late.poll(AWAIT_MILLIS, TimeUnit.MILLISECONDS) : late.poll();
+        return later == null ? List.of(atTheStop) : List.of(atTheStop, later);
+    }
+
+    @Test
+    public void countsALossOnceWhenItsReportEndsAfterTheStop() throws InterruptedException {
+        // The file reports the three events: nobody else may report them again.
+        assertEquals(List.of(0L), lossesOfAStuckReport(false));
+        assertEquals(List.of(0L, 3L), lossesOfAStuckReport(true));
+    }
+
+    @Test
+    public void countsAReportThatTheSinkCouldNotWriteBeforeItsEnd() {
+        AsyncLineWriter writer = new AsyncLineWriter(new LineSink() {
+            @Override
+            public void write(String line) {
+                // the line is in the file
+            }
+
+            @Override
+            public int pendingReports() {
+                return 1;
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        }, 10, count -> "lost " + count);
+        writer.start();
+        writer.offer("one");
+
+        assertEquals(1, writer.stop(5_000));
+    }
+
+    @Test
+    public void givesNoLateLossWhenTheWriteEndsWell() throws InterruptedException {
+        StuckSink sink = new StuckSink(false);
+        java.util.concurrent.BlockingQueue<Long> late = new ArrayBlockingQueue<>(10);
+        CountDownLatch closed = new CountDownLatch(1);
+        AsyncLineWriter writer = new AsyncLineWriter(new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                sink.write(line);
+            }
+
+            @Override
+            public void close() {
+                closed.countDown();
+            }
+        }, 10, count -> "lost " + count, late::add);
+        writer.start();
+        writer.offer("one");
+        assertTrue(sink.entered.await(5, TimeUnit.SECONDS));
+
+        assertEquals(0, writer.stop(1));
+        sink.disk.countDown();
+
+        assertTrue(closed.await(AWAIT_MILLIS, TimeUnit.MILLISECONDS));
+        assertTrue(late.isEmpty());
+    }
+
     @Test
     public void countsTheLinesOfAWriterWhoseThreadDoesNotRun() {
         AsyncLineWriter writer = new AsyncLineWriter(new MemorySink(), 10, count -> "lost " + count);

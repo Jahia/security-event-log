@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<content xmlns:j="http://www.jahia.org/jahia/1.0" xmlns:jcr="http://www.jcp.org/jcr/1.0">
+    <modules jcr:primaryType="jnt:modules">
+        <security-event-log j:dependencies="default graphql-dxm-provider serverSettings app-shell"
+                            j:installedModules="security-event-log"
+                            j:modulePriority="0"
+                            j:moduleType="system"
+                            j:title="Security Event Log"
+                            jcr:primaryType="jnt:module">
+            <portlets jcr:primaryType="jnt:portletFolder"/>
+            <files jcr:primaryType="jnt:folder"/>
+            <contents jcr:primaryType="jnt:contentFolder"/>
+            <templates j:rootTemplatePath="/" jcr:primaryType="jnt:templatesFolder">
+                <files jcr:primaryType="jnt:folder"/>
+                <contents jcr:primaryType="jnt:contentFolder"/>
+            </templates>
+        </security-event-log>
+    </modules>
+</content>

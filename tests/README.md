@@ -4,8 +4,10 @@ The Cypress specs of this folder run against a Jahia server that has the module.
 `@jahia/cypress` harness, as the other Jahia modules do. Docker runs Jahia, and Docker or your local
 Node.js runs Cypress.
 
-The folder `lab/` is a second, older check. It is a shell scenario for a lab of the Cortex harness,
-and the Cypress specs do not use it.
+The folder `lab/` contains two scenarios for a lab of the Cortex harness, and the Cypress specs do
+not use them. The first one is an older check of the events. The second one checks the settings on
+a cluster: see [A cluster](#a-cluster). The folder `screen-reader/` contains a test with a screen
+reader: see [A screen reader](#a-screen-reader).
 
 ## What the specs check
 
@@ -18,16 +20,21 @@ Each spec does an action, then reads the log file of the module and looks for th
 | `03-privilegedToolEvents.cy.ts` | `PROVISIONING_API_CALL` and `GROOVY_CONSOLE_EXECUTION`, with the outcomes `success` and `denied`. |
 | `04-platformEvents.cy.ts` | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED`, `MODULE_STOPPED`, `MODULE_STARTED` and an event of another module. |
 | `05-logFormat.cy.ts` | The format of each line, the identifiers and the permissions of the file. |
+| `06-settingsApi.cy.ts` | The GraphQL API of the settings: a read, a save and the values that the server refuses. `AUDIT_LOG_SETTINGS_SAVED`, with the user, the old values and the new values. The spec also reads the configuration file after a save. |
+| `07-settingsScreen.cy.ts` | The administration screen in a browser: the stored values, a save and the errors. The question before a save that stops the record or can delete files. The keyboard, and a column of 320 pixels. The menu entry, which a user who has only the administration of Jahia does not see. |
 
 The specs also check that the log contains no password, no session identifier, no script text and
 no configuration value. Each of these values is random, so a spec can search the whole log for it.
 
-Three specs act as a user who is not `root`. The user `root` passes every access check of Jahia.
+Five specs act as a user who is not `root`. The two specs of the settings use a user who has the
+role `security-event-log-administrator`, and a user who has no role. The spec of the screen also
+creates a role that gives only the administration of Jahia, and a user who has that role. The user
+`root` passes every access check of Jahia.
 A test as `root` therefore proves nothing about a refused request, or about the actor of an event.
 
 ## How a spec reads the log
 
-The module has no HTTP API, and its file is in the container of Jahia. The file is readable by the
+The module has no HTTP API that gives its log, and its file is in the container of Jahia. The file is readable by the
 user of Jahia only. The specs read it with the Groovy script
 `cypress/fixtures/groovy/readSecurityEvents.groovy`, which the provisioning API of Jahia runs. The
 helpers are in `cypress/utils/securityEvents.ts`.
@@ -74,7 +81,7 @@ Do not push the Cypress image to a registry, and do not share it.
 | `JAHIA_PORT` | `8080` | The port of your machine for Jahia. Docker opens it on `127.0.0.1` only. |
 | `JAHIA_DEBUG_PORT` | `8000` | The port of your machine for the Java debugger. Docker opens it on `127.0.0.1` only. |
 | `SUPER_USER_PASSWORD` | `root1234` | The password of `root` in the test container. It is a test value only: the scripts of `@jahia/cypress` print it in the output of a run. |
-| `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads nothing, so the tests need no account. |
+| `NEXUS_USERNAME`, `NEXUS_PASSWORD` | empty | The manifest downloads `app-shell` from the public repository of Jahia, so the tests need no account. |
 
 The Cypress container uses the network of the Jahia container, so Jahia is at `localhost:8080`
 for it. The scripts of `@jahia/cypress` read `.env.example` inside the Cypress container too, and
@@ -88,6 +95,12 @@ If another program uses port 8080, set `JAHIA_PORT` to another port in `.env`. D
 `JAHIA_URL` in `.env`, because the Cypress container reads this file too. For a Cypress on your
 machine, set `JAHIA_URL` with the new port in your shell, after `source set-env.sh`.
 
+## The provisioning
+
+The manifest `assets/provisioning.yml` installs `app-shell` 4.1.0 before the module, because the
+Jahia image has `app-shell` 3.4.1 and the module does not start with it. The Jahia container
+therefore needs access to `devtools.jahia.com`.
+
 ## Run everything in Docker
 
 The continuous integration uses this method.
@@ -100,6 +113,22 @@ docker cp "cypress:/home/jahians/results" .   # copy the reports to results/
 
 Run `ci.build.sh` again after each change of the module or of this folder. If you do not, the image
 has the old files.
+
+`ci.startup.sh` also starts when `ci.build.sh` failed. It then runs the image of an earlier build,
+with the old specs and the old module. A green result then says nothing about your change. In the
+output of the run, check the line `Specs: 7 found` and the name of the JAR in the line
+`Submitting module from`.
+
+A build with no network can also leave a bad layer in the cache of Docker. The step that installs
+`curl` fails, and Docker keeps the layer because the step still exits with 0. Each later build
+then succeeds with that layer, and the run prints `curl: command not found` and installs nothing.
+Build the image again with no cache:
+
+```bash
+source set-env.sh
+docker build --no-cache --build-arg YARN_VERSION=1.22.19 \
+  -f node_modules/@jahia/cypress/env.Dockerfile -t "$TESTS_IMAGE" .
+```
 
 The reports stay in the Cypress container until you copy them. To stop and remove the containers, run
 `source set-env.sh && docker-compose down`.
@@ -129,9 +158,75 @@ To run the specs against a Jahia server that is already running, set `JAHIA_URL`
 
 ## Limits
 
-- The specs use one Jahia node. No spec covers a cluster.
+- The specs use one Jahia node. The scenario of [A cluster](#a-cluster) covers two nodes.
 - The specs use the default configuration of the module. No spec covers file rotation, the size
   limit, `clientIpHeader` or `trustedProxies`. The unit tests cover them.
 - The specs leave nothing on the server but log lines. They delete the users, the group and the
-  configuration that they create.
+  configuration that they create. The two specs of the settings save the first settings again
+  before each test and at their end.
+- No spec covers the screen in another language of the Jahia interface. The test of
+  [A screen reader](#a-screen-reader) reads the screen with Orca.
 - The spec `04-platformEvents.cy.ts` stops and starts the module `tags`.
+
+## A cluster
+
+The scenario of `lab/cluster-run.sh` checks the settings on a Jahia cluster. It needs the Cortex
+harness, which gives the commands `cortex-lab` and `jahia-provisioning`. Run the commands of this
+block from the folder of the module, after `mvn clean install`:
+
+```bash
+sh tests/lab/prepare.sh
+cortex-lab up --name sel-cluster --conf jahia/cluster \
+    --set JAHIA_PROVISIONING_DIR="$PWD/.lab" --set JAHIA_MEM_LIMIT=6g
+cortex-lab info --name sel-cluster
+sh tests/lab/cluster-run.sh sel-cluster <processing URL> <browsing URL> <load balancer URL>
+```
+
+- `prepare.sh` writes the folder `.lab/`, which Git ignores. The folder contains the module, the
+  manifests and a new random secret for the test user. Do not run `prepare.sh` again while the lab
+  has the test user. The secret of the folder would then differ from the secret of the user.
+- `JAHIA_MEM_LIMIT=6g` is necessary: with the default of 4 GB, the system stopped the processing
+  node of the test cluster during its first start.
+- `cortex-lab info` gives the three URLs.
+- `cluster-run.sh` installs `app-shell` 4.1.0 and the module, and creates the user `siemcluster`
+  with the role `security-event-log-administrator`. It runs `cluster_check.py`, then removes the
+  user. The check saves the first settings again at its end.
+- To create the user again on the same lab, apply `.lab/cluster-cleanup.yaml` first, then wait 15
+  seconds before you apply `.lab/cluster-setup.yaml`. Without this pause, the membership cache of
+  Jahia can keep the groups of the old user, and the administration then answers with HTTP 403.
+
+The check calls the GraphQL API with a `Basic` credential. Jahia accepts such a call only when
+its `Origin` header is equal to the URL of the node, so the check sends this header.
+
+## A screen reader
+
+The test of `screen-reader/run.sh` reads the administration screen with the Orca screen reader. It
+needs Docker, and a Jahia on your machine that has the module and the user `siemcluster`. The
+manifest `.lab/cluster-setup.yaml` of [A cluster](#a-cluster) creates this user.
+
+```bash
+sh tests/screen-reader/run.sh <URL of a Jahia node>
+```
+
+The script builds an image with Xvfb, Orca, Chromium and `xdotool`, and starts one container.
+Nothing opens on your desktop, and the sound goes to a device that throws it away. In the
+container, `session.sh` starts the display, the accessibility bus, Orca and Chromium. Then
+`scenario.py` signs the user in and sends each key with `xdotool`, as a keyboard does. Orca writes
+each phrase that it speaks to its debug file, and the scenario reads the phrases there.
+
+The folder `screen-reader/out/`, which Git ignores, receives four files:
+
+| File | Content |
+|---|---|
+| `transcript.txt` | Each phrase that Orca spoke, in order. |
+| `transcript.json` | The same phrases, for each step of the scenario. |
+| `orca-debug.log` | The debug file of Orca. |
+| `final.png` | A picture of the display at the end. |
+
+The script exits with 1 when a check fails. The scenario needs the value 0 in the field of the
+days, and it saves the first settings again at its end. It also signs the user out, because the
+license of a lab limits the number of open sessions.
+
+Orca does not start in a container without two settings, which `session.sh` contains. The option
+`--disable braille` is necessary, because Orca waits for a braille service until its own timer
+stops it. The speech service needs a sound device, so `audio.sh` declares a null device.

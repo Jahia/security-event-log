@@ -42,6 +42,8 @@ final class JcrEventMapper {
     static final String DETAIL_REPLACED = "replaced";
     /** Jahia made the entry from a real one, to apply the external permissions of a role. */
     static final String DETAIL_DERIVED = "derived";
+    /** The node is not at a place where Jahia reads the nodes of its kind. */
+    static final String DETAIL_UNUSUAL_PLACE = "unusualPlace";
     /** The prefix of the properties that the repository keeps for itself. */
     private static final String REPOSITORY_PREFIX = "jcr:";
     private static final String PROP_ACCOUNT_LOCKED = "j:accountLocked";
@@ -57,7 +59,6 @@ final class JcrEventMapper {
     static final String PRINCIPAL_USER = "user";
     static final String PRINCIPAL_GROUP = "group";
     private static final String MEMBERS_SEGMENT = "/j:members/";
-    private static final String ACL_SEGMENT = "/j:acl";
     private static final String TOKENS_SEGMENT = "/tokens/";
     private static final String SITES_PREFIX = "/sites/";
     private static final Pattern ACE_NAME = Pattern.compile("(GRANT|DENY)_([ug])_(.+)");
@@ -66,7 +67,12 @@ final class JcrEventMapper {
     private static final Set<String> IGNORED_PROPERTIES = Set.of(
             "jcr:primaryType", "jcr:uuid", "jcr:created", "jcr:createdBy", "jcr:lastModified", "jcr:lastModifiedBy",
             "j:lastPublished", "j:lastPublishedBy", "j:published", "j:nodename", "j:fullpath", "j:originWS",
-            "jcr:lastLoginDate", "j:rememberMeTokens", "j:cookieToken", "j:invalidateSessionTime");
+            "jcr:lastLoginDate");
+    /**
+     * Properties of a user node that keep a sign-in alive or end it. Jahia writes them with a system
+     * session at a login, and that says nothing. A person who writes them changes how the account is used.
+     */
+    private static final Set<String> SIGN_IN_PROPERTIES = Set.of("j:rememberMeTokens", "j:cookieToken", "j:invalidateSessionTime");
 
     private JcrEventMapper() {
         // static helpers only
@@ -286,7 +292,7 @@ final class JcrEventMapper {
         boolean exists = !changes.removed || changes.replaced();
         MappedChange draft = mappedChange(eventType, EventNames.CATEGORY_ACCESS, Kind.ACE, path, exists);
         String entry = nameOf(path);
-        draft.getEvent().path(contentPathOf(path)).detail("entry", entry);
+        draft.getEvent().path(NodePlace.protectedNodeOf(Kind.ACE, path)).detail("entry", entry);
         Matcher matcher = ACE_NAME.matcher(entry);
         if (matcher.matches()) {
             // The name of the entry says who it is for. The listener reads the properties of an entry that exists.
@@ -330,12 +336,12 @@ final class JcrEventMapper {
     private static void addAclEvent(List<MappedChange> mapped, String path, NodeChanges changes) {
         if (changes.removed && !changes.added) {
             MappedChange draft = mappedChange("ACL_REMOVED", EventNames.CATEGORY_ACCESS, Kind.ACL, path, false);
-            draft.getEvent().path(contentPathOf(path));
+            draft.getEvent().path(NodePlace.protectedNodeOf(Kind.ACL, path));
             mapped.add(draft);
         } else if (changes.properties.contains(PROP_INHERIT)) {
             // Jahia writes the property only to change the inheritance, also on a list that it just created.
             MappedChange draft = mappedChange("ACL_INHERITANCE_CHANGED", EventNames.CATEGORY_ACCESS, Kind.ACL, path, true);
-            draft.getEvent().path(contentPathOf(path));
+            draft.getEvent().path(NodePlace.protectedNodeOf(Kind.ACL, path));
             mapped.add(draft);
         }
     }
@@ -353,16 +359,10 @@ final class JcrEventMapper {
     private static MappedChange mappedChange(String eventType, String category, Kind kind, String path, boolean nodeExists) {
         SecurityEvent.Builder event = SecurityEvent.builder(eventType, category, EventNames.SOURCE_JCR)
                 .path(path).site(siteOf(path));
-        return new MappedChange(event, eventType, kind, path, nodeExists);
-    }
-
-    /** @return the path of the node that an ACL or one of its entries protects */
-    private static String contentPathOf(String path) {
-        int acl = path.lastIndexOf(ACL_SEGMENT);
-        if (acl < 0) {
-            return path;
+        if (!NodePlace.isUsual(kind, path)) {
+            event.detail(DETAIL_UNUSUAL_PLACE, "true");
         }
-        return acl == 0 ? "/" : path.substring(0, acl);
+        return new MappedChange(event, eventType, kind, path, nodeExists);
     }
 
     /** @return the key of the site of a path below /sites, else null */
@@ -373,6 +373,11 @@ final class JcrEventMapper {
         int end = path.indexOf('/', SITES_PREFIX.length());
         String site = end < 0 ? path.substring(SITES_PREFIX.length()) : path.substring(SITES_PREFIX.length(), end);
         return site.isEmpty() ? null : site;
+    }
+
+    /** @return true for a change of a property that Jahia writes with a system session when a user signs in */
+    static boolean isSignInProperty(ObservedChange change) {
+        return change.getAction() == ObservedChange.Action.PROPERTY_CHANGED && SIGN_IN_PROPERTIES.contains(nameOf(change.getPath()));
     }
 
     static String parentOf(String path) {

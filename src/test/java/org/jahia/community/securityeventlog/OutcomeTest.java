@@ -29,4 +29,11 @@ public class OutcomeTest {
     public void writesTheOutcomeInLowerCase() {
         assertEquals("failure", Outcome.FAILURE.text());
     }
+
+    @Test
+    public void readsNoOutcomeInATextWithACharacterOutsideAscii() {
+        // The long s and the Kelvin sign equal "s" and "k" in a comparison that ignores the case.
+        assertNull(Outcome.parse("\u017fuccess"));
+        assertNull(Outcome.parse("un\u212anown"));
+    }
 }

@@ -9,6 +9,8 @@ public final class JsonEncoder {
 
     private static final int FIRST_PRINTABLE = 0x20;
     private static final int LAST_PRINTABLE = 0x7E;
+    private static final int QUOTED_LENGTH = 2;
+    private static final int ESCAPE_LENGTH = 6;
     /** Written for half of a character that has no other half: a strict JSON parser refuses such a half. */
     private static final char REPLACEMENT = '\uFFFD';
     private static final char[] HEX = "0123456789abcdef".toCharArray();
@@ -31,6 +33,22 @@ public final class JsonEncoder {
         out.append('"');
     }
 
+    /**
+     * @param c one character of a text
+     * @return the number of characters that it takes in the line: 1, 2 for a quote or a backslash, or
+     *         6 for an escape. Half of a character has the same length as its replacement.
+     */
+    static int escapedLength(char c) {
+        if (c == '"' || c == '\\') {
+            return QUOTED_LENGTH;
+        }
+        return isPrintable(c) ? 1 : ESCAPE_LENGTH;
+    }
+
+    private static boolean isPrintable(char c) {
+        return c >= FIRST_PRINTABLE && c <= LAST_PRINTABLE;
+    }
+
     /** @return true for one half of a character outside the basic plane when the other half is not next to it */
     private static boolean isLoneSurrogate(String value, int index) {
         char c = value.charAt(index);
@@ -43,7 +61,7 @@ public final class JsonEncoder {
     private static void appendChar(StringBuilder out, char c) {
         if (c == '"' || c == '\\') {
             out.append('\\').append(c);
-        } else if (c >= FIRST_PRINTABLE && c <= LAST_PRINTABLE) {
+        } else if (isPrintable(c)) {
             out.append(c);
         } else {
             out.append("\\u")

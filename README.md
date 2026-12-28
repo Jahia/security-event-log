@@ -21,12 +21,34 @@ of Jahia, with no configuration.
 ## Requirements
 
 - Jahia 8.2.3.0 or later. The lab test of this module ran on Jahia 8.2.3.12.
-- Java 11 and Maven to build the module.
+- The module `app-shell` 4.1.0 or later, for [the administration screen](#the-administration-screen).
+  Jahia 8.2.3 contains `app-shell` 3.4.1, so you install the newer version first.
+  [The installation](#installation) gives the steps.
+- The modules `graphql-dxm-provider` and `serverSettings`, which each Jahia contains.
+- Java 11 and Maven to build the module. The build installs Node.js 22 and Yarn in the folder of
+  the project, for the administration screen.
 
 ## Installation
 
-The module is one JAR file. Take the JAR of a release, or build it from the sources. Deploy it as any
-other Jahia module, for example with the module page of the server administration, and start it.
+The module is one JAR file. Take the JAR of a release, or build it from the sources.
+
+1. Install `app-shell` 4.1.0 or later, if the server has an older version. The module does not
+   start without it, and it then records no event. The module page of the server administration
+   shows the version that the server has. This step of a provisioning script installs version
+   4.1.0 from the public repository of Jahia:
+
+   ```yaml
+   - installOrUpgradeBundle:
+         - 'mvn:org.jahia.modules/app-shell/4.1.0'
+     autoStart: true
+     uninstallPreviousVersion: true
+   ```
+
+2. Deploy the JAR as any other Jahia module, for example with the module page of the server
+   administration, and start it.
+
+Versions 1.0.0 and 2.0.0 of the module have no administration screen, and they start with an older
+`app-shell`. Version 2.0.1 is the first one that needs `app-shell` 4.1.0. Install it before you upgrade.
 
 ## Build
 
@@ -36,7 +58,8 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-2.0.1-SNAPSHOT.jar`. The build
+The build writes the JAR in `target/`, for example `target/security-event-log-2.0.2-SNAPSHOT.jar`. The build
+also builds the administration screen with Vite, and runs its unit tests with Vitest. The build
 fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
 The workflow `.github/workflows/on-merge.yml` sends this SBOM to OWASP Dependency-Track on each push
@@ -111,10 +134,16 @@ Each line contains only printable ASCII characters. The module writes every othe
 `\uXXXX` escape. A strict JSON parser refuses half of a surrogate pair that has no other half. The
 module writes `\ufffd` in place of such a half.
 
-The module cuts a text at 512 characters. It writes a list of the `detail` object as a JSON array,
-so an item can contain a comma. A list has at most 64 items and at most 2048 characters. When the
-module cuts a text or a list, the `truncated` field names the field. The module adds no mark to a
-value that it cut, because a client could write the same mark in a value of its own.
+The module cuts a text at 512 characters, or earlier when the text takes more than 1024 characters in
+the line. A `\uXXXX` escape takes six characters, so a text in Chinese is cut after 170 characters.
+The module writes a list of the `detail` object as a JSON array, so an item can contain a comma. A
+list has at most 64 items, which take at most 2048 characters in the line.
+
+A line is always shorter than 64 KiB. Set the limit of your log collector to 64 KiB or more, so that
+the collector does not cut a line.
+
+When the module cuts a text or a list, the `truncated` field names the field. The module adds no mark
+to a value that it cut, because a client could write the same mark in a value of its own.
 
 ### The versions of the format
 
@@ -132,6 +161,18 @@ Version `2.0` is the format of module version 2.0.0. It changed these parts of v
   the node. In version `1.0`, they came from the name of the node.
 - The event type `GROUP_MEMBER_CHANGED` is new.
 - One request can give two authentication events.
+
+Module version 2.0.1 adds optional fields and one event type, so the format keeps version `2.0`:
+
+- A `detail` object can have the fields `unusualPlace`, `placeVerified`, `changedConditions` and
+  `invalidKeys`.
+- In `detail.old.watchedRequests` and `detail.new.watchedRequests`, a rule with a condition ends
+  with the name of the parameter, without the value.
+- The event of a save writes an empty list as `[]`.
+- The event type `AUDIT_LOG_FILES_DELETED` is new.
+- The limits of a text and of a list count each escape with its six characters.
+- A line that records the removal of a member or of an access control entry has
+  `detail.principalVerified` set to `false`.
 
 ## The events
 
@@ -211,11 +252,12 @@ any name. The module therefore reads the same properties:
 - When the module cannot read the properties of a node that exists, the line gives what the name
   says. The line then has `detail.principalVerified` set to `false`.
 - For a node that the save removed, the module can read only the name. The line of the removal
-  therefore gives what the name says. Compare its `detail.member` with the `detail.memberNode` of
+  therefore gives what the name says, and it has `detail.principalVerified` set to `false`. Compare its `detail.member` with the `detail.memberNode` of
   an earlier line, or its `detail.entry` with the `detail.entry` of an earlier line.
 
 Jahia gives the members of a path to the group before the first `j:members` folder of the path.
-The module names the same group.
+The module names the same group. A group can itself have the name `j:members`. The `target` of the
+lines of its members is then the name of the folder of that group, as Jahia reads the path.
 
 #### A node below the node of a user
 
@@ -223,8 +265,38 @@ Each user can write below their own node. A user can therefore create there a no
 of a group, of a user or of a role. The user chooses its name, for example `administrators`. Jahia
 does not use such a node as a group, a user or a role.
 
-The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path` and `actor` fields show where the node is and who
-wrote it. An alert rule on a group name must ignore a line with this field, or must test `path`.
+The module records the change, and the event has `detail.insideUserNode` set to `true`. The `path`
+and `actor` fields show where the node is and who wrote it. An alert rule on a group name must
+ignore a line with this field, or must test `path`.
+
+The module reads each parent folder of the node to find a user node. When the session of the user
+cannot read a folder, the module asks a system session for the type of this folder. When nothing can
+tell the type of a folder below `/users`, the event has `detail.placeVerified` set to `false`.
+
+#### A node at an unusual place
+
+Jahia reads the users below `/users` and the groups below `/groups`, and the same two folders of
+each site. It reads the roles below `/roles`, and an access control entry in the `j:acl` list of a
+node. A user who can write in another folder, for example in the contents of a site, can create a
+node of these types there. Jahia does not use it as a user, a group, a role or an entry.
+
+The module records the change, and the event has `detail.unusualPlace` set to `true`. The `path`
+field gives the place. For an entry that is in no list, `path` is the path of the entry itself.
+
+#### The owner of an API token
+
+The `target` of an API token event is the nearest parent node that is a user. When the folder that
+holds the API token is not directly below that user, the event has `detail.unusualPlace` set to
+`true`. When no parent node is a user, the event has no `target`. When the module cannot read the
+type of a parent node, `detail.placeVerified` is `false`. If it then found no user, `target` is the
+name that the path gives.
+
+#### The properties that Jahia writes at a login
+
+Three properties of the user node belong to the sign-in: `j:rememberMeTokens`, `j:cookieToken` and
+`j:invalidateSessionTime`. Jahia keeps the "remember me" option and the end of the sessions there. It
+writes them with a system session, and such a change gives no event. When the session of a person writes one of
+them, the module records `USER_UPDATED`, and `detail.properties` names the property.
 
 ### Roles and access rights
 
@@ -271,6 +343,9 @@ endpoints to that key. The `outcome` of a request event comes from the HTTP stat
 - `failure` for another status of 400 or more, and for a request that ended with an exception.
 - `success` in other cases.
 
+An asynchronous request goes on after the servlet returned. The module records such a request when
+the container ends it, with the status of that moment.
+
 The module records that a call occurred, and who made it. The module does not record the body of
 the request, so the script of a Groovy console call is not in the log.
 
@@ -280,7 +355,43 @@ the request, so the script of a Groovy console call is not in the log.
 | -- | -- | -- |
 | `AUDIT_LOG_STARTED`, `AUDIT_LOG_STOPPED` | The module started or stopped. | 8.15 Logging |
 | `AUDIT_LOG_SETTINGS_CHANGED` | The configuration of the module changed. | 8.15 Logging |
+| `AUDIT_LOG_SETTINGS_SAVED` | A user saved the settings with [the administration screen](#the-administration-screen) or with its API. | 8.15 Logging |
 | `AUDIT_EVENTS_LOST` | The module lost events. The field `detail.count` gives their number. | 8.15 Logging |
+| `AUDIT_LOG_FILES_DELETED` | The module deleted rotated files, because of their age or of their total size. | 8.15 Logging |
+
+The event `AUDIT_LOG_FILES_DELETED` comes after the first line of the new file. The field
+`detail.count` gives the number of files. The fields `detail.byAge` and `detail.bySize` give the
+number for `retentionDays` and for `maxTotalSizeMb`. The fields `detail.oldestDay` and
+`detail.newestDay` give the first day and the last day that the files held.
+
+The module records an `AUDIT_LOG_SETTINGS_SAVED` event before it writes the configuration. The
+`actor` field is the user who saved. The field `detail.changedKeys` lists the keys that changed.
+For each of these keys, `detail.old.<key>` is the value before the save and `detail.new.<key>` is
+the value after it. An empty list is written as `[]`.
+
+A rule of `watchedRequests` with a condition is written without the value of the condition, such as
+`TOOL_CALL:GET:/modules/tools/x.jsp?mode`. The field `detail.changedConditions` lists each rule that
+is in the old list and in the new list with other values of its condition.
+
+The field `detail.invalidKeys` lists the keys whose value in the configuration is not valid, or is
+valid only in part. The event of a start, of a change of the configuration and of a save can have this
+field. The module ignores a rule that is not valid, so `detail.old.watchedRequests` does not show it.
+
+The `outcome` of this event is `success`. If the write then fails, the module records a second
+event with the outcome `failure`. A save that changes no value gives no event.
+
+Jahia applies the saved configuration a moment later, and the module then records
+`AUDIT_LOG_SETTINGS_CHANGED`. A change of the file in `karaf/etc` gives this second event only,
+because the module does not know who changed the file. The `OSGI_CONFIG_UPDATED` event of the same
+change has the user, when the change came in an HTTP request.
+
+While the key `enabled` is `false`, the module keeps the events of this table in memory, 16 at most.
+It writes them when the log is on again, with the time and the user of the moment when they
+occurred. The file therefore says who turned the log on again.
+
+When more than 16 events wait, the module keeps the newest ones and counts the others in
+`AUDIT_EVENTS_LOST`. When the module stops while events wait, these events are lost. The module then
+writes an error with their number in the log of Jahia.
 
 ## The data that the module never writes
 
@@ -406,17 +517,111 @@ The default value of `watchedRequests` is
 The method `*` matches every method. A path matches the same path and every path below it. To
 record no request, keep the key and give it an empty value.
 
+You can write a character of the path as a UTF-8 escape, such as `%20` for a space. The module
+compares the decoded path with the path of the request. The sign `+` is a plus sign, not a space.
+
+The module ignores a rule whose event type is one that it records itself, such as `LOGIN_SUCCESS` or
+a type that starts with `AUDIT_`. The two types of the default rules are the exception. The module
+also ignores a rule whose path no request can have: a path with `//`, `/./`, `/../`, a `;` or a
+control character. The warning in the log of Jahia and the field `detail.invalidKeys` of the event
+`AUDIT_LOG_STARTED` name the key.
+
+Before you upgrade from version 2.0.0, compare your rules with these limits.
+
 The module accepts these values:
 
 - `maxFileSizeMb`: 1 to 10240.
 - `retentionDays`: 0 to 36500.
 - `maxTotalSizeMb`: 0 to 1048576.
-- `queueSize`: 1 to 1000000.
+- `queueSize`: 100 to 1000000.
 - `filePermissions`: `rw-`, then `r` or `-` for the group and for the others, such as `rw-r-----`.
 
 A rule can end with `?name=value`. The rule then records only the requests in which the parameter
 `name` has this value. The default rule of the Groovy console uses `?runScript=true`. The
 console runs a script when a `GET` request or a `POST` request has this parameter.
+
+## The administration screen
+
+The server administration of Jahia has an entry **Security event log**, below **Configuration**.
+The screen shows the settings of the module and saves a change of them. Its address is
+`/jahia/administration/securityEventLog`.
+
+A user needs the permission `securityEventLogAdmin` to see the entry and to use the screen. The
+module installs the role `security-event-log-administrator`, which has this permission and the
+access to the administration. Give the role to a user on the server, in **Users and Roles**. The
+user `root` needs no role.
+
+A user who has this permission can turn the log off. Give the role to as few users as you can.
+
+The screen changes these keys: `enabled`, `logFailedLoginName`, `maxFileSizeMb`, `retentionDays`,
+`maxTotalSizeMb`, `queueSize`, `clientIpHeader`, `trustedProxies` and `watchedRequests`. It shows
+the path of the active file and the permissions of the files, and it cannot change them. To change
+`directory`, `fileName` or `filePermissions`, change the file in `karaf/etc`. A web request that
+could choose the folder and the name of a file that Jahia writes would be a risk for the server.
+
+When you save, the server checks each value again:
+
+- A number must be in the range that [Configuration](#configuration) gives.
+- `clientIpHeader` has 64 characters at most, with letters, digits and hyphens only.
+- `maxTotalSizeMb` is 0, or it is not lower than `maxFileSizeMb`.
+- A list has 64 entries at most and 2048 characters at most. An entry has 512 characters at most,
+  and it cannot contain a comma. These are the limits of a list in a line of the log, so the event
+  of a save always shows the whole list.
+- An entry of `trustedProxies` is an address or a CIDR range. The prefix of a range is 8 or more
+  for IPv4, and 16 or more for IPv6.
+- An entry of `watchedRequests` is a rule `EVENT_TYPE:METHOD:/path`. The method is `*` or 1 to 16
+  letters. The path holds letters, digits and the signs `.`, `_`, `~`, `/`, `%` and `-` only, and
+  each `%` starts a valid escape. The event type is not one that the module records itself. The
+  parameter of a condition does not have the name of a secret, such as `token`.
+
+The configuration file accepts more than the screen does. For example, Jahia replaces `${...}` in
+the file by a system property or an environment variable, and the screen refuses these characters.
+
+The screen sends only the values that you changed. A change that another administrator saved
+while your screen was open therefore stays, unless you changed the same value. When the
+configuration changes during the save itself, the server reads it again before it writes. After three
+such changes in a row, the server saves nothing and the screen shows an error.
+
+If one value is not valid, the server saves no part of the change, and the screen shows the error
+below the field. For a list, the error names each entry that is not valid. The screen asks you to
+confirm a save that turns the log off, and a save that lets the module delete log files.
+
+The module writes the saved values to the file `org.jahia.community.securityeventlog.cfg`, and it
+keeps the other lines of the file. Each save gives an `AUDIT_LOG_SETTINGS_SAVED` event, which
+[The log itself](#the-log-itself) describes.
+
+The texts of the screen are in English only.
+
+### The GraphQL API
+
+The screen uses a GraphQL API, which another client can use too. Each field needs the permission
+`securityEventLogAdmin`.
+
+```graphql
+query {
+    securityEventLog {
+        settings {
+            enabled logFile filePermissions maxFileSizeMb retentionDays maxTotalSizeMb queueSize
+            clientIpHeader trustedProxies watchedRequests logFailedLoginName invalidKeys
+            limits { key min max }
+        }
+    }
+}
+
+mutation {
+    securityEventLog {
+        saveSettings(retentionDays: 90, trustedProxies: ["10.0.0.0/8"]) {
+            saved
+            changedKeys
+            errors { key item }
+        }
+    }
+}
+```
+
+`saveSettings` changes only the keys that the call gives. The field `invalidKeys` of `settings`
+lists the keys whose stored value is not valid. The field `errors` of the answer lists the keys
+that the server refused, and `item` is the entry of a list that is not valid.
 
 ## The log files
 
@@ -429,9 +634,11 @@ changes, and when the file reaches `maxFileSizeMb`. Do not rotate the file with 
 as `logrotate`.
 
 Each failed login adds a line, and a client needs no account to fail a login. For that reason, the
-rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than
-the limit, the module deletes the oldest ones and writes a warning in the log of Jahia. Collect
-the file continuously, so that the SIEM has each event before the module deletes its file.
+rotated files have a total size limit, `maxTotalSizeMb`. When the rotated files are larger than the
+limit, the module deletes the oldest ones. It then writes a warning in the log of Jahia and an
+`AUDIT_LOG_FILES_DELETED` event in the file. It always keeps the newest rotated file, also when this
+file alone is larger than the limit. Collect the file continuously, so that the SIEM has each event
+before the module deletes its file.
 
 The module does not send events over the network. Use the file collector of your SIEM to read the
 active file, for example Filebeat, the Datadog Agent or the `imfile` module of rsyslog. Configure
@@ -480,14 +687,15 @@ void recordFactorReset(String administrator, String user, String clientAddress) 
 The contract of the topic is version 1.1, and it has these rules:
 
 - The event type has 3 to 64 characters: capital letters, digits and underscores, and it starts
-  with a letter. The module refuses a type that starts with `AUDIT_`.
+  with a letter. The module refuses a type that starts with `AUDIT_`. It counts each event of a
+  refused type as lost. The log of Jahia names each of the first 100 refused types once.
 - These properties become the fields of the same name: `actor`, `effectiveUser`, `target`, `site`,
   `path`, `sourceIp`, `outcome`, `reason`, `sessionRef`, `timestamp` and `category`.
 - The `outcome` value is `success`, `failure` or `denied`. An event with no `outcome` has the
   outcome `success`. For every other value, the line has the outcome `unknown`, and
   `detail.ignoredProperties` lists `outcome`. When that value is a text, `detail.outcomeRaw` gives
-  its first 64 characters. Version 1.0 of the contract recorded such an event as a success. The
-  module does not test that text for a secret, so never put a secret in `outcome`.
+  its first 64 characters. The module does not test that text for a secret, so never put a secret in
+  `outcome`.
 - The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
   time at which Security Event Log received the event. When the event gives a `timestamp`, the field
   `detail.receivedAt` gives the time of reception. The module ignores a `timestamp` that is not
@@ -541,11 +749,14 @@ that the module could not link to an HTTP request: examine it.
   starts again or its configuration changes. The count of lost events is then incomplete. It does
   not include the lines that waited, and the file gets no report of the later losses.
 - **Lost events.** A collector that cannot read or build an event counts it as lost, and the
-  `AUDIT_EVENTS_LOST` event includes it. The count can be higher than the number of lost events.
+  `AUDIT_EVENTS_LOST` event includes it. The count also includes an event on the login topic that
+  names no Jahia user. The count can be higher than the number of lost events. For example, a stop can
+  interrupt a slow write whose line is already in the file.
   When the module cannot read the changes of one save of the repository, it counts each change of
   the save. When the configuration changes, the old writer has 5 seconds to write the lines that
-  wait. The new writer reports the lines that still waited after that time. A line whose write is
-  still blocked one second later is in no count.
+  wait. The new writer reports the lines that still waited after that time. One write can still go on
+  one second later. If it fails, the next loss report includes its event. If the disk never answers,
+  no loss report includes this event, and the log of Jahia has an error about it.
 - **Authorization headers.** Three rejected credentials give no `LOGIN_FAILURE` event. The first
   is a wrong `Basic` password for the user that the session of the request already has: the
   request ends as that user. The module compares the two names without the case of the letters,
@@ -560,8 +771,8 @@ that the module could not link to an HTTP request: examine it.
 - **Writer start.** A change of the configuration creates a new writer thread. If the thread cannot
   start, for example because the system cannot create a thread, the module accepts events that
   nobody writes. These events are lost. The module counts them at the next change of the
-  configuration, and the new writer reports them. The module writes no error of its own for this
-  case.
+  configuration, and the new writer reports them. Until that change, the module writes no error of
+  its own.
 - **Names of secrets.** The rule of [Names of secrets](#names-of-secrets) uses lists, and a list can
   never be complete. Some names of one word and some synonyms still pass, for example
   `currentpass`, `pswd`, `creds` and `privKey`. The module that posts an event stays responsible:
@@ -576,7 +787,25 @@ that the module could not link to an HTTP request: examine it.
   `system` when the change did not occur in a request.
 - **Workspace.** The module observes the `default` workspace of the JCR repository.
 - **Cluster.** A Jahia node records the changes that it made itself. The node does not record a
-  change that another node made, because the other node records that change in its own file.
+  change that another node made, because the other node records that change in its own file. Each
+  node writes its own file, so a collector must read the file of each node. Jahia copies a save of
+  the settings to the other nodes, in about one second on the test cluster. Only the node that
+  served the save records `AUDIT_LOG_SETTINGS_SAVED`, with the user. Each other node records
+  `AUDIT_LOG_SETTINGS_CHANGED` and `OSGI_CONFIG_UPDATED`, with no user.
+- **Replacement of the module.** A request that stops or replaces the module is not recorded as a
+  watched request. An example is a call to the provisioning API that installs a new version of the
+  module. The old version cannot write the line, because its log is already closed. The file then
+  contains `AUDIT_LOG_STOPPED` and `AUDIT_LOG_STARTED` events. In the test on a cluster, these
+  events named no user. The log of Jahia can contain a warning with the method and the path of the
+  request. The module does not write this warning in each case.
+- **Requests inside the server.** The module compares `watchedRequests` with the request that the
+  client sent. When a servlet forwards the request to another path, or includes another path, the
+  module does not compare that second path. Write the rule for the path that the client uses.
+- **Condition of a rule.** The condition `?name=value` reads the parameters of the request: the
+  query string, and the body of a form. A servlet can read the body itself, as a stream. The
+  container then gives no parameter of that body, and the condition does not see it. For such a
+  servlet, write a rule with no condition.
+- **Asynchronous requests.** Only unit tests cover the record of an asynchronous request.
 - **Early refusals.** A request that Jahia refuses before its session filter is recorded only when
   `watchedRequests` lists its path.
 - **Elevated users.** With the `jahia-sudo` module, the module reads the real user from two request
@@ -585,27 +814,64 @@ that the module could not link to an HTTP request: examine it.
   covers this case with `jahia-sudo` installed.
 - **Deployment.** Jahia changes its authentication pipeline when this module starts or stops. A
   request that Jahia authenticates at that moment can run one authentication valve twice.
+- **Administration screen.** The module does not start on a server whose `app-shell` is older than
+  4.1.0, and it then records no event. The events that wait while the log is off are lost if the
+  module or Jahia stops before the log is on again.
 - **Other tools.** The default rules watch the provisioning API and the Groovy console. The other
   pages of the Jahia tools are recorded only if you add a rule for them to `watchedRequests`.
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 275 tests, and JaCoCo reports a
-line coverage of 96.3 %.
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 391 tests, and JaCoCo reports a
+line coverage of 97.2 %. The same command runs the 67 tests of the administration screen with
+Vitest, which reports a line coverage of 99.6 %.
 
-The folder `tests` contains an end-to-end suite of 29 Cypress tests, which uses the `@jahia/cypress`
+The folder `tests` contains an end-to-end suite of 51 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
-for the event. Three specs act as a user who is not `root`. [`tests/README.md`](tests/README.md)
-gives the commands.
+for the event. Eleven of the tests use the administration screen in a browser. Five specs act as a
+user who is not `root`. [`tests/README.md`](tests/README.md) gives the commands.
 
 The folder `tests/lab` contains a scenario for a Jahia lab of Cortex. The scenario creates two test
 users, changes their rights, calls the administration endpoints and removes the users. The script
 `verify.py` then checks that the log contains 32 expected events. It also checks that no line
 contains a secret of the scenario. `tests/lab/run.sh` gives the command.
 
-The Cypress suite passed on Jahia 8.2.3.12 on a standalone node. The lab scenario passed there on an
-earlier build of 1.0.0, and nobody ran it on version 2.0.0. No test covers a cluster, a single sign-on login, or the
-rotation of the file on a real server. Only unit tests cover a change of the external permissions of a role: no test changes them on a running Jahia.
+The same folder contains a scenario for a cluster. The script `tests/lab/cluster-run.sh` needs a
+Cortex lab of the configuration `jahia/cluster`. The script `cluster_check.py` then makes 36 checks
+on two nodes and on the load balancer:
+
+- Each node gives the same settings and serves the files of the screen.
+- A save on one node reaches the other node, and the configuration file of each node has the value.
+- Only the node that served the save records `AUDIT_LOG_SETTINGS_SAVED`.
+- When a save on one node turns the log off, the other node stops its records of failed logins.
+  The other node records them again when a save turns the log on.
+
+The folder `tests/screen-reader` contains a test with a screen reader. The script `run.sh` starts
+a container with a virtual display, the Orca screen reader and Chromium. A scenario then uses the
+screen with the keyboard only:
+
+- It reads the headings and the facts about the files.
+- It goes through the nine fields and the two buttons.
+- It types a value that is not valid, then a value that needs a confirmation.
+- It gives each of the two answers to the question, and saves a change.
+
+The scenario reads each phrase that Orca speaks, and makes 19 checks on these phrases. For each
+field, Orca must say the label, the role, the state and the help text. Orca must also say the
+error of a field, each status message, and the question with its two answers.
+
+The Cypress suite passed on Jahia 8.2.3.12 with `app-shell` 4.1.0, on a standalone node. The
+cluster scenario passed on the same versions, with one processing node, one browsing node and a
+load balancer. The screen reader test passed on that cluster, with Orca 43.1 and Chromium 156. The
+first lab scenario passed on an earlier build of 1.0.0, and nobody ran it on a later version.
+
+The screen reader test has limits. It uses one screen reader and one browser, on Linux: nobody
+tested the screen with NVDA, JAWS or VoiceOver. The test reads the phrases in the debug file of
+Orca, so nobody listened to the speech, and the braille output is off. The loading message stays on
+the screen for less than one second, and Orca does not say it on each run.
+
+No test covers a single sign-on login, or the rotation of the file on a real server. No test uses
+the screen with `app-shell` 5. Only unit tests cover a change of the external permissions of a
+role: no test changes them on a running Jahia.
 
 ## Security and license
 

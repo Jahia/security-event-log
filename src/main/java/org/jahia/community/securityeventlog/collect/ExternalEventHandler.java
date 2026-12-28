@@ -1,6 +1,7 @@
 package org.jahia.community.securityeventlog.collect;
 
 import org.jahia.community.securityeventlog.EventNames;
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
@@ -20,6 +21,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -38,13 +40,14 @@ public class ExternalEventHandler implements EventHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ExternalEventHandler.class);
     static final int MAX_DETAIL_FIELDS = 20;
+    /** The most refused types that the module names in the log of Jahia: a type can be any text. */
+    private static final int MAX_NAMED_REFUSALS = 100;
+    private static final int MAX_NAMED_LENGTH = 100;
     static final String DETAIL_IGNORED = "ignoredProperties";
     static final String DETAIL_RECEIVED_AT = "receivedAt";
     static final String DETAIL_OUTCOME_RAW = "outcomeRaw";
     /** The longest text of an outcome that the module does not know and still writes. */
     static final int MAX_OUTCOME_LENGTH = 64;
-    /** The prefix of the events of the log itself. */
-    static final String OWN_TYPE_PREFIX = "AUDIT_";
 
     private static final String PROP_SESSION_REF = "sessionRef";
     private static final String PROP_TIMESTAMP = "timestamp";
@@ -63,10 +66,14 @@ public class ExternalEventHandler implements EventHandler {
     private static final String FRAMEWORK_PREFIX_BUNDLE = "bundle.";
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
+    /** The refused types that the log of Jahia already names. */
+    private final Set<String> namedRefusals = ConcurrentHashMap.newKeySet();
 
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     @Override
@@ -76,8 +83,9 @@ public class ExternalEventHandler implements EventHandler {
             return;
         }
         String eventType = topic.substring(EventNames.EXTERNAL_TOPIC_PREFIX.length());
-        if (!Settings.isEventType(eventType) || eventType.startsWith(OWN_TYPE_PREFIX)) {
+        if (!Settings.isEventType(eventType) || eventType.startsWith(EventNames.LOG_TYPE_PREFIX)) {
             // Another bundle must not write the events that tell the state of the log itself.
+            refuse(eventType);
             return;
         }
         try {
@@ -85,11 +93,20 @@ public class ExternalEventHandler implements EventHandler {
             SecurityEvent.Builder builder = reservedFields(event, eventType, ignored);
             addDetail(event, builder, ignored);
             eventLog.recordEvent(builder.build());
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The event admin service catches an exception of a handler: the event must be counted here.
-            eventLog.recordLoss();
-            LOGGER.warn("Cannot record an event of type {} of another module in the security event log: "
-                    + "the event is counted as lost", eventType, e);
+            losses.lose("an event of type " + eventType + " of another module", e);
+        }
+    }
+
+    /** The module that posts gets no answer: the count and the log of Jahia tell that its event is not recorded. */
+    private void refuse(String eventType) {
+        losses.count();
+        String name = FieldCleaner.cut(eventType, MAX_NAMED_LENGTH);
+        if (namedRefusals.size() < MAX_NAMED_REFUSALS && namedRefusals.add(name)) {
+            LOGGER.warn("The security event log refuses the event type {} of another module: a type has 3 to 64 "
+                    + "characters, capital letters, digits and '_', and it does not start with {}. Each event of "
+                    + "this type is counted as lost", name, EventNames.LOG_TYPE_PREFIX);
         }
     }
 

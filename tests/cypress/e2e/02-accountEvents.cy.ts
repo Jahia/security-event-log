@@ -59,6 +59,7 @@ describe('User, group and access right events', () => {
             expect(event.detail.member, 'member').to.match(new RegExp(`^/users/.*/${user.username}$`));
             expect(event.detail.nameMismatch, 'the name of the node agrees with its reference').to.equal(undefined);
             expect(event.detail.insideUserNode, 'a group at its usual place has no mark').to.equal(undefined);
+            expect(event.detail.unusualPlace, 'a member at its usual place has no mark').to.equal(undefined);
         });
     });
 
@@ -92,11 +93,22 @@ describe('User, group and access right events', () => {
             expect(event.detail.roles).to.deep.equal(['reader']);
         });
         // Each user can write below their own node: a group there is no group that Jahia uses.
-        findEvent(start, {eventType: 'GROUP_CREATED', target: 'administrators', 'detail.insideUserNode': 'true'});
+        findEvent(start, {
+            eventType: 'GROUP_CREATED',
+            target: 'administrators',
+            'detail.insideUserNode': 'true',
+            'detail.unusualPlace': 'true'
+        });
 
         cy.executeGroovy('groovy/removeNode.groovy', {NODE_PATH: `/sites/${site}/j:acl/${entry}`});
 
-        findEvent(start, {eventType: 'ACL_ENTRY_REMOVED', site, 'detail.entry': entry});
+        // The node is gone: the line gives what its name says, and tells it.
+        findEvent(start, {
+            eventType: 'ACL_ENTRY_REMOVED',
+            site,
+            'detail.entry': entry,
+            'detail.principalVerified': 'false'
+        });
     });
 
     it('records a role that an administrator grants, then revokes', () => {
@@ -148,8 +160,25 @@ describe('User, group and access right events', () => {
             target: user.username
         }).then(event => {
             expect(event.detail.properties).to.be.an('array').that.includes('j:firstName');
+            expect(event.detail.unusualPlace, 'a user at their usual place has no mark').to.equal(undefined);
         });
         expectAbsentFromLog({'the value of the property': firstName});
+
+        cy.apolloClient();
+        revokeRoles(`/sites/${site}`, ['editor'], user.username, 'USER');
+    });
+
+    it('names a sign-in property that a user writes on their own node', () => {
+        grantRoles(`/sites/${site}`, ['editor'], user.username, 'USER');
+        getUserPath(user.username).then(result => {
+            const path: string = result.data.admin.userAdmin.user.node.path;
+            cy.apolloClient(user);
+            setNodeProperty(path, 'j:invalidateSessionTime', '0', 'en');
+        });
+
+        findEvent(start, {eventType: 'USER_UPDATED', actor: user.username, target: user.username}).then(event => {
+            expect(event.detail.properties).to.be.an('array').that.includes('j:invalidateSessionTime');
+        });
 
         cy.apolloClient();
         revokeRoles(`/sites/${site}`, ['editor'], user.username, 'USER');

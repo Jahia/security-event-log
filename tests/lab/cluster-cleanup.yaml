@@ -1,0 +1,2 @@
+# Cluster scenario of the security event log: removes the test user of the scenario.
+- executeScript: "file:/opt/cortex-provisioning/cluster-cleanup.groovy"

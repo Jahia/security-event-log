@@ -13,17 +13,20 @@ public enum Outcome {
     /** The module that sent the event gave a result that this module does not know. */
     UNKNOWN;
 
+    private static final int FIRST_NOT_ASCII = 0x80;
+
     /** @return the text of the outcome in a log line */
     public String text() {
         return name().toLowerCase(Locale.ROOT);
     }
 
     /**
-     * @param text the text of an outcome, in any case, possibly null
+     * @param text the text of an outcome, in ASCII letters of any case, possibly null
      * @return the outcome, or null when the text names none
      */
     public static Outcome parse(String text) {
-        if (text == null) {
+        // Some letters outside ASCII equal an ASCII letter when a comparison ignores the case.
+        if (text == null || !text.chars().allMatch(c -> c < FIRST_NOT_ASCII)) {
             return null;
         }
         for (Outcome outcome : values()) {

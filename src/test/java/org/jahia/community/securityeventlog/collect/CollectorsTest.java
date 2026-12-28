@@ -3,6 +3,7 @@ package org.jahia.community.securityeventlog.collect;
 import org.jahia.community.securityeventlog.Outcome;
 import org.jahia.community.securityeventlog.RecordingLog;
 import org.jahia.community.securityeventlog.SecurityEvent;
+import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.services.usermanager.JahiaUser;
 import org.junit.Before;
@@ -26,7 +27,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -278,6 +282,8 @@ public class CollectorsTest {
         externalHandler().handleEvent(new Event(EXTERNAL_TOPIC + "AUDIT_LOG_STOPPED", new HashMap<String, Object>()));
 
         assertTrue(log.events().isEmpty());
+        // The producer gets no answer: the count tells that an event did not reach the file.
+        assertEquals(1, log.losses());
     }
 
     @Test
@@ -303,6 +309,8 @@ public class CollectorsTest {
         handler.handleEvent(new Event("org/other/TOPIC_NAME", new HashMap<String, Object>()));
 
         assertTrue(log.events().isEmpty());
+        // The topic of another producer is no event of this log: it is not counted.
+        assertEquals(2, log.losses());
     }
 
     // --- login and logout ---
@@ -423,11 +431,85 @@ public class CollectorsTest {
     }
 
     @Test
-    public void ignoresALoginEventWithoutAUser() {
+    public void countsALoginEventWithoutAUserThatItCanName() {
         loginHandler().handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, new HashMap<String, Object>()));
         loginHandler().handleEvent(new Event("org/jahia/usersgroups/login/OTHER", new HashMap<String, Object>()));
 
         assertTrue(log.events().isEmpty());
+        assertEquals(1, log.losses());
+    }
+
+    /** @return a log whose record fails as it does when a class of the module cannot be loaded */
+    private static SecurityEventLog withoutAClass() {
+        SecurityEventLog broken = mock(SecurityEventLog.class);
+        when(broken.settings()).thenReturn(org.jahia.community.securityeventlog.config.Settings.parse(null));
+        doThrow(new NoClassDefFoundError("test")).when(broken).recordEvent(any());
+        return broken;
+    }
+
+    @Test
+    public void countsAnEventOfAnotherModuleThatALinkageErrorStops() {
+        SecurityEventLog broken = withoutAClass();
+        ExternalEventHandler handler = new ExternalEventHandler();
+        handler.setEventLog(broken);
+
+        handler.handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", new HashMap<String, Object>()));
+
+        verify(broken).recordLoss();
+    }
+
+    @Test
+    public void countsALoginAndALogoutThatALinkageErrorStops() {
+        SecurityEventLog broken = withoutAClass();
+        LoginEventHandler handler = new LoginEventHandler();
+        handler.setEventLog(broken);
+        handler.setCurrentUser(() -> "alice");
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("user", mock(JahiaUser.class));
+
+        handler.handleEvent(new Event(LoginEventHandler.TOPIC_LOGIN, properties));
+        handler.handleEvent(new Event(LoginEventHandler.TOPIC_LOGOUT, new HashMap<String, Object>()));
+
+        verify(broken, times(2)).recordLoss();
+    }
+
+    @Test
+    public void countsAChangeOfABundleThatALinkageErrorStops() {
+        SecurityEventLog broken = withoutAClass();
+        BundleCollector collector = new BundleCollector();
+        collector.setEventLog(broken);
+        collector.setFrameworkStarted(() -> true);
+        Bundle bundle = mock(Bundle.class);
+        when(bundle.getHeaders()).thenReturn(new java.util.Hashtable<>());
+
+        collector.bundleChanged(new BundleEvent(BundleEvent.STARTED, bundle));
+
+        verify(broken).recordLoss();
+    }
+
+    @Test
+    public void countsAChangeOfAConfigurationThatALinkageErrorStops() {
+        SecurityEventLog broken = withoutAClass();
+        ConfigurationCollector collector = new ConfigurationCollector();
+        collector.setEventLog(broken);
+        ConfigurationEvent updated = mock(ConfigurationEvent.class);
+        when(updated.getType()).thenReturn(ConfigurationEvent.CM_UPDATED);
+
+        collector.configurationEvent(updated);
+
+        verify(broken).recordLoss();
+    }
+
+    @Test
+    public void neverFailsTheSenderWhenTheCountOfALossFailsToo() {
+        SecurityEventLog broken = withoutAClass();
+        doThrow(new NoClassDefFoundError("test")).when(broken).recordLoss();
+        ExternalEventHandler handler = new ExternalEventHandler();
+        handler.setEventLog(broken);
+
+        handler.handleEvent(new Event(EXTERNAL_TOPIC + "MFA_RESET", new HashMap<String, Object>()));
+
+        verify(broken).recordLoss();
     }
 
     @Test

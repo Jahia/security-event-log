@@ -44,11 +44,17 @@ export const currentLine = (): Cypress.Chainable<number> => readLog(NO_LINE).the
 export const parseEvents = (snapshot: LogSnapshot): SecurityEvent[] =>
     snapshot.lines.map(line => JSON.parse(line) as SecurityEvent);
 
-const fieldOf = (event: SecurityEvent, name: string): unknown =>
-    name.split('.').reduce<unknown>(
-        (value, part) => (value === null || value === undefined ? undefined : (value as Record<string, unknown>)[part]),
-        event
-    );
+const DETAIL_PREFIX = 'detail.';
+
+/** A key of the detail object can hold a dot, such as "old.queueSize": the name after "detail." is one key. */
+const fieldOf = (event: SecurityEvent, name: string): unknown => {
+    if (name.startsWith(DETAIL_PREFIX)) {
+        const detail = (event as unknown as {detail?: Record<string, unknown>}).detail;
+        return detail ? detail[name.slice(DETAIL_PREFIX.length)] : undefined;
+    }
+
+    return (event as unknown as Record<string, unknown>)[name];
+};
 
 export const matches = (event: SecurityEvent, expected: ExpectedFields): boolean =>
     Object.keys(expected).every(name => {

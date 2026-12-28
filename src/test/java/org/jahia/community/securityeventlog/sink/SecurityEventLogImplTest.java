@@ -113,6 +113,85 @@ public class SecurityEventLogImplTest {
         assertFalse(log.settings().isEnabled());
     }
 
+    private static SecurityEvent ownEvent(String type) {
+        return SecurityEvent.builder(type, "audit-log", "security-event-log").build();
+    }
+
+    @Test
+    public void keepsAnEventAboutTheLogItselfWhileItIsDisabledAndWritesItWhenTheLogIsOnAgain() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+        RequestContext.open(mock(HttpServletRequest.class), "203.0.113.9", "alice");
+
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.recordEvent(event("USER_CREATED"));
+        RequestContext.restore(null);
+        clock.set("2026-12-23T11:00:00Z");
+        log.modified(Map.of("enabled", "true"));
+        log.deactivate();
+
+        assertEquals(lines.toString(), 3, lines.size());
+        // The event keeps the time and the user of the moment when it was recorded.
+        assertTrue(lines.get(0), lines.get(0).startsWith("{\"timestamp\":\"2026-12-23T10:00:00.000Z\""));
+        assertTrue(lines.get(0), lines.get(0).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\""));
+        assertTrue(lines.get(0), lines.get(0).contains("\"actor\":\"alice\""));
+        assertTrue(lines.get(1), lines.get(1).startsWith("{\"timestamp\":\"2026-12-23T11:00:00.000Z\""));
+        assertTrue(lines.get(1), lines.get(1).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_CHANGED\""));
+        assertTrue(lines.get(2), lines.get(2).contains("\"eventType\":\"AUDIT_LOG_STOPPED\""));
+    }
+
+    @Test
+    public void keepsTheNewestEventsWhileItIsDisabledAndCountsTheOthersAsLost() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+
+        for (int i = 0; i < SecurityEventLogImpl.MAX_HELD_LINES + 3; i++) {
+            log.recordEvent(SecurityEvent.builder("AUDIT_LOG_SETTINGS_SAVED", "audit-log", "security-event-log")
+                    .target("save-" + i).build());
+        }
+        log.modified(Map.of("enabled", "true"));
+        log.deactivate();
+
+        List<String> saved = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_LOG_SETTINGS_SAVED\""))
+                .collect(Collectors.toList());
+        assertEquals(SecurityEventLogImpl.MAX_HELD_LINES, saved.size());
+        // The last save is the one that turns the log on again: the log keeps the newest events.
+        assertTrue(saved.get(0), saved.get(0).contains("\"target\":\"save-3\""));
+        assertTrue(saved.get(saved.size() - 1).contains("\"target\":\"save-" + (SecurityEventLogImpl.MAX_HELD_LINES + 2) + "\""));
+        String lost = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_EVENTS_LOST\"")).findFirst().orElse("");
+        assertTrue(lines.toString(), lost.contains("\"count\":\"3\""));
+    }
+
+    @Test
+    public void countsTheEventsThatWaitedWhenItStopsBeforeTheLogIsOnAgain() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("enabled", "false"));
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+
+        log.deactivate();
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        // The same instance reports them at its next start. A new instance cannot know them.
+        assertEquals(0, lines.stream().filter(line -> line.contains("AUDIT_LOG_SETTINGS_SAVED")).count());
+        String lost = lines.stream().filter(line -> line.contains("\"eventType\":\"AUDIT_EVENTS_LOST\"")).findFirst().orElse("");
+        assertTrue(lines.toString(), lost.contains("\"count\":\"2\""));
+    }
+
+    @Test
+    public void keepsNoEventAfterItStopped() {
+        SecurityEventLogImpl log = log();
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        log.recordEvent(ownEvent("AUDIT_LOG_SETTINGS_SAVED"));
+        log.activate(new HashMap<>());
+        log.deactivate();
+
+        assertEquals(0, lines.stream().filter(line -> line.contains("AUDIT_LOG_SETTINGS_SAVED")).count());
+    }
+
     @Test
     public void ignoresANullEventAndAnEventAfterItStopped() {
         SecurityEventLogImpl log = log();
@@ -130,11 +209,11 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = log();
         log.activate(new HashMap<>());
 
-        log.modified(Map.of("queueSize", "5"));
+        log.modified(Map.of("queueSize", "500"));
         log.deactivate();
 
         assertEquals(2, opened.size());
-        assertEquals(5, log.settings().getQueueSize());
+        assertEquals(500, log.settings().getQueueSize());
         assertTrue(lines.get(1).contains("\"eventType\":\"AUDIT_LOG_SETTINGS_CHANGED\""));
     }
 
@@ -292,7 +371,7 @@ public class SecurityEventLogImplTest {
         SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> stuckSink);
         log.activate(new HashMap<>());
         assertTrue(stuck.await(5, TimeUnit.SECONDS));
-        Thread change = new Thread(() -> log.modified(Map.of("queueSize", "5")));
+        Thread change = new Thread(() -> log.modified(Map.of("queueSize", "500")));
         change.start();
         // The change must wait for the writer thread, which waits for the disk.
         awaitTimedWait(change);
@@ -331,7 +410,7 @@ public class SecurityEventLogImplTest {
             return oldSink;
         });
         log.activate(new HashMap<>());
-        Map<String, Object> changed = Map.of("queueSize", "5");
+        Map<String, Object> changed = Map.of("queueSize", "500");
 
         assertThrows(IllegalStateException.class, () -> log.modified(changed));
 
@@ -391,7 +470,7 @@ public class SecurityEventLogImplTest {
         log.activate(new HashMap<>());
         log.recordEvent(event("USER_CREATED"));
 
-        log.modified(Map.of("queueSize", "5"));
+        log.modified(Map.of("queueSize", "500"));
         log.deactivate();
 
         // The first writer lost its start event and the event of the user, and its file has no report.
@@ -413,5 +492,82 @@ public class SecurityEventLogImplTest {
 
         assertEquals(lines.toString(), 1, lossLines().size());
         assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"3\""));
+    }
+
+    @Test
+    public void reportsInTheNextFileAWriteThatFailsAfterTheChangeOfTheSettings() throws InterruptedException {
+        CountDownLatch disk = new CountDownLatch(1);
+        CountDownLatch over = new CountDownLatch(1);
+        LineSink stuck = new LineSink() {
+            @Override
+            public void write(String line) throws IOException {
+                boolean answered = false;
+                while (!answered) {
+                    try {
+                        answered = disk.await(20, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        // A file system call can ignore the interrupt.
+                    }
+                }
+                throw new IOException("test: the write failed at last");
+            }
+
+            @Override
+            public void close() {
+                over.countDown();
+            }
+        };
+        AtomicInteger sinks = new AtomicInteger();
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, settings -> sinks.incrementAndGet() == 1 ? stuck : memory, 1);
+        log.activate(new HashMap<>());
+
+        log.modified(Map.of("queueSize", "500"));
+        disk.countDown();
+        assertTrue(over.await(5, TimeUnit.SECONDS));
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        synchronized (lines) {
+            while (lossLines().isEmpty() && System.nanoTime() < end) {
+                lines.wait(50);
+            }
+        }
+        log.deactivate();
+
+        assertEquals(lines.toString(), 1, lossLines().size());
+        assertTrue(lossLines().get(0), lossLines().get(0).contains("\"count\":\"1\""));
+    }
+
+    @Test
+    public void recordsTheFilesThatTheCleanupDeletes() throws IOException {
+        java.nio.file.Path directory = folder.getRoot().toPath();
+        java.nio.file.Files.write(directory.resolve("security-events-2026-12-01.1.log"), List.of("old"));
+        SecurityEventLogImpl log = new SecurityEventLogImpl(clock, null);
+        log.activate(Map.of("directory", directory.toString(), "retentionDays", "7"));
+        log.deactivate();
+        clock.set("2026-12-24T10:00:00Z");
+
+        log.activate(Map.of("directory", directory.toString(), "retentionDays", "7"));
+        log.deactivate();
+
+        List<String> file = java.nio.file.Files.readAllLines(directory.resolve("security-events.log"));
+        assertEquals(file.toString(), 3, file.size());
+        String line = file.get(1);
+        assertTrue(line, line.contains("\"eventType\":\"AUDIT_LOG_FILES_DELETED\",\"category\":\"audit-log\",\"outcome\":\"success\""));
+        assertTrue(line, line.contains("\"context\":\"background\""));
+        assertTrue(line, line.contains("\"detail\":{\"count\":\"1\",\"byAge\":\"1\",\"bySize\":\"0\","
+                + "\"oldestDay\":\"2026-12-01\",\"newestDay\":\"2026-12-01\"}"));
+    }
+
+    @Test
+    public void namesTheKeysWhoseValueIsNotValidWhenItStarts() {
+        SecurityEventLogImpl log = log();
+        log.activate(Map.of("queueSize", "many", "watchedRequests", "LOGIN_SUCCESS:GET:/x"));
+        log.modified(new HashMap<>());
+        log.deactivate();
+
+        assertTrue(lines.get(0), lines.get(0).contains("AUDIT_LOG_STARTED"));
+        assertTrue(lines.get(0), lines.get(0).contains("\"invalidKeys\":["));
+        assertTrue(lines.get(0), lines.get(0).contains("\"queueSize\"") && lines.get(0).contains("\"watchedRequests\""));
+        assertFalse(lines.get(0), lines.get(0).contains("many"));
+        assertFalse(lines.get(1), lines.get(1).contains("invalidKeys"));
     }
 }

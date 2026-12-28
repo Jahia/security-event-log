@@ -8,15 +8,16 @@ describe('Login events', () => {
     const SHA_256 = /^[0-9a-f]{64}$/;
     let start: number;
 
-    const postLogin = (username: string, password: string) => cy.request({
-        method: 'POST',
-        url: '/cms/login',
-        form: true,
-        body: {username, password},
-        followRedirect: false,
-        failOnStatusCode: false,
-        log: false
-    });
+    const postLogin = (username: string, password: string) =>
+        cy.request({
+            method: 'POST',
+            url: '/cms/login',
+            form: true,
+            body: {username, password},
+            followRedirect: false,
+            failOnStatusCode: false,
+            log: false
+        });
 
     before(() => {
         createUser(user.username, user.password);
@@ -118,6 +119,27 @@ describe('Login events', () => {
         });
         findEvent(start, {eventType: 'LOGIN_SUCCESS', actor: user.username});
         expectAbsentFromLog({'the wrong password': wrongPassword});
+    });
+
+    it('records a rejected form and a header of another scheme that come in one request', () => {
+        cy.request({
+            method: 'POST',
+            url: '/cms/login',
+            form: true,
+            body: {username: unknownUser, password: wrongPassword},
+            auth: {bearer: randomSecret()},
+            followRedirect: false,
+            failOnStatusCode: false,
+            log: false
+        });
+
+        findEvent(start, {eventType: 'LOGIN_FAILURE', target: unknownUser, 'detail.method': 'form'});
+        findEvent(start, {
+            eventType: 'LOGIN_FAILURE',
+            reason: 'not_authenticated',
+            target: null,
+            'detail.method': 'bearer'
+        });
     });
 
     it('says only that the request has no user for a header that the Basic valve of Jahia does not read', () => {

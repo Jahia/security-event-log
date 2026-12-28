@@ -1,5 +1,6 @@
 package org.jahia.community.securityeventlog.collect;
 
+import org.jahia.community.securityeventlog.LossCounter;
 import org.jahia.community.securityeventlog.SecurityEvent;
 import org.jahia.community.securityeventlog.SecurityEventLog;
 import org.jahia.community.securityeventlog.context.RequestContext;
@@ -7,6 +8,7 @@ import org.jahia.services.content.DefaultEventListener;
 import org.jahia.services.content.JCREventIterator;
 import org.jahia.services.content.JCRObservationManager;
 import org.jahia.services.content.JCRSessionWrapper;
+import org.jahia.services.content.JCRTemplate;
 import org.jahia.services.content.nodetypes.NodeTypeRegistry;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -52,7 +54,9 @@ public class JcrChangeListener extends DefaultEventListener {
     };
 
     private SecurityEventLog eventLog;
+    private LossCounter losses;
     private BiPredicate<String, String> typeTest = JcrChangeListener::isRegisteredSubtype;
+    private NodeReader.UserNodeTest userNodeTest = JcrChangeListener::isUserNode;
 
     public JcrChangeListener() {
         setWorkspace(DEFAULT_WORKSPACE);
@@ -61,6 +65,7 @@ public class JcrChangeListener extends DefaultEventListener {
     @Reference
     public void setEventLog(SecurityEventLog eventLog) {
         this.eventLog = eventLog;
+        this.losses = new LossCounter(eventLog, LOGGER);
     }
 
     /**
@@ -69,6 +74,17 @@ public class JcrChangeListener extends DefaultEventListener {
      */
     void setTypeTest(BiPredicate<String, String> typeTest) {
         this.typeTest = typeTest;
+    }
+
+    /** @param userNodeTest answers with the rights of the system. A unit test sets it: no repository runs there. */
+    void setUserNodeTest(NodeReader.UserNodeTest userNodeTest) {
+        this.userNodeTest = userNodeTest;
+    }
+
+    /** Reads only the type of the node, so nothing that the user cannot read goes in the line. */
+    private static boolean isUserNode(String path) throws RepositoryException {
+        return JCRTemplate.getInstance().doExecuteWithSystemSessionAsUser(null, DEFAULT_WORKSPACE, null,
+                session -> session.getNode(path).isNodeType(JcrEventMapper.TYPE_USER));
     }
 
     @Override
@@ -92,21 +108,23 @@ public class JcrChangeListener extends DefaultEventListener {
         try {
             JCRSessionWrapper session = events instanceof JCREventIterator ? ((JCREventIterator) events).getSession() : null;
             List<ObservedChange> changes = new ArrayList<>();
-            String userId = readChanges(events, changes);
-            NodeReader reader = new NodeReader(session);
+            NodeReader reader = new NodeReader(session, userNodeTest);
+            String userId = readChanges(events, changes, reader.isSystemSession());
+            reader.keepRemovedUsers(changes);
             for (MappedChange mapped : mapSafely(changes)) {
                 recordSafely(mapped, reader, userId);
             }
-        } catch (RuntimeException e) {
-            lose("the changes of a save", e);
+        } catch (RuntimeException | LinkageError e) {
+            losses.lose("the changes of a save", e);
         }
     }
 
     /**
-     * @param changes receives the changes that could be read
+     * @param changes       receives the changes that could be read
+     * @param systemSession true when the session that saved the changes has the rights of the system
      * @return the id of the user of the session that saved the changes
      */
-    private String readChanges(EventIterator events, List<ObservedChange> changes) {
+    private String readChanges(EventIterator events, List<ObservedChange> changes, boolean systemSession) {
         String userId = null;
         for (Event event = nextOf(events); event != null; event = nextOf(events)) {
             try {
@@ -114,11 +132,12 @@ public class JcrChangeListener extends DefaultEventListener {
                     userId = event.getUserID();
                 }
                 ObservedChange change = observe(event);
-                if (change != null) {
+                boolean ofJahia = systemSession || isSystemId(userId);
+                if (change != null && !(ofJahia && JcrEventMapper.isSignInProperty(change))) {
                     changes.add(change);
                 }
-            } catch (RepositoryException | RuntimeException e) {
-                lose("a change of a save", e);
+            } catch (RepositoryException | RuntimeException | LinkageError e) {
+                losses.lose("a change of a save", e);
             }
         }
         return userId;
@@ -128,9 +147,9 @@ public class JcrChangeListener extends DefaultEventListener {
     private Event nextOf(EventIterator events) {
         try {
             return events.hasNext() ? events.nextEvent() : null;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The changes that the module already read are still recorded.
-            lose("the other changes of a save", e);
+            losses.lose("the other changes of a save", e);
             return null;
         }
     }
@@ -138,12 +157,12 @@ public class JcrChangeListener extends DefaultEventListener {
     private List<MappedChange> mapSafely(List<ObservedChange> changes) {
         try {
             return JcrEventMapper.map(changes);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The module cannot know how many events the changes would give: it counts each change.
             for (int i = 1; i < changes.size(); i++) {
-                countLoss();
+                losses.count();
             }
-            lose("the " + changes.size() + " changes of a save", e);
+            losses.lose("the " + changes.size() + " changes of a save", e);
             return List.of();
         }
     }
@@ -162,22 +181,9 @@ public class JcrChangeListener extends DefaultEventListener {
                 }
             }
             recordChange(mapped, reader, userId);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // The other events of the save are still recorded.
-            lose("a change of " + mapped.getNodePath(), e);
-        }
-    }
-
-    private void lose(String what, Exception cause) {
-        LOGGER.warn("Cannot record {} in the security event log: the event is counted as lost", what, cause);
-        countLoss();
-    }
-
-    private void countLoss() {
-        try {
-            eventLog.recordLoss();
-        } catch (RuntimeException e) {
-            LOGGER.warn("Cannot count a lost event in the security event log", e);
+            losses.lose("a change of " + mapped.getNodePath(), e);
         }
     }
 
