@@ -104,6 +104,31 @@ public class AsyncLineWriterTest {
         throw new OutOfMemoryError("test: no memory to wait for a line");
     }
 
+    @Test
+    public void tellsThatALineIsInTheFileAndNotThatALostLineIs() {
+        MemorySink sink = new MemorySink();
+        List<String> told = new CopyOnWriteArrayList<>();
+        AsyncLineWriter writer = new AsyncLineWriter(sink, 10, count -> "loss " + count);
+        writer.offer("first", () -> told.add("first in " + sink.lines));
+        writer.offer("second", () -> {
+            throw new IllegalStateException("test: the work after the line fails");
+        });
+        writer.offer("third", () -> told.add("third"));
+        writer.start();
+
+        assertEquals("a failure after the write is not a lost event", 0, writer.stop(AWAIT_MILLIS));
+        assertEquals(List.of("first in [first]", "third"), told);
+        assertFalse(writer.offer("late", () -> told.add("late")));
+
+        MemorySink full = new MemorySink();
+        full.broken.set(true);
+        AsyncLineWriter failing = new AsyncLineWriter(full, 10, count -> "loss " + count);
+        failing.offer("lost", () -> told.add("lost"));
+        failing.start();
+        assertEquals(1, failing.stop(AWAIT_MILLIS));
+        assertEquals(2, told.size());
+    }
+
     private static void noPause() {
         // A test that does not look at the pause does not wait for it.
     }

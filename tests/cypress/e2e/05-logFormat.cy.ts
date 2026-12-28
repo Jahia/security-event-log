@@ -8,7 +8,7 @@ describe('Format of the log file', () => {
     const EVENT_TYPE = /^[A-Z][A-Z0-9_]{2,63}$/;
     const OUTCOMES = ['success', 'failure', 'denied', 'unknown'];
     const CONTEXTS = ['request', 'background'];
-    const SOURCES = ['core', 'valve', 'jcr', 'osgi', 'request', 'eventadmin', 'security-event-log'];
+    const SOURCES = ['core', 'valve', 'jcr', 'osgi', 'settings', 'request', 'eventadmin', 'security-event-log'];
 
     const isText = (value: unknown): boolean => typeof value === 'string' && value !== '';
 

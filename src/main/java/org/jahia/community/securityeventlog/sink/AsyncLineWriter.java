@@ -5,8 +5,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
@@ -35,6 +37,8 @@ public final class AsyncLineWriter {
     private static final long INTERRUPT_GRACE_MILLIS = 1_000;
 
     private final BlockingQueue<String> queue;
+    /** What to run once a line is in the file. Each line holds the random identifier of its event, so no two are equal. */
+    private final Map<String, Runnable> whenWritten = new ConcurrentHashMap<>();
     private final LineSink sink;
     private final LongFunction<String> lossLine;
     private final LongConsumer lateLoss;
@@ -129,6 +133,22 @@ public final class AsyncLineWriter {
         }
         lost.incrementAndGet();
         return false;
+    }
+
+    /**
+     * Offers a line as {@link #offer(String)} does.
+     *
+     * @param line   a line to write, which is not equal to another line
+     * @param action runs on the writer thread once the line is in the file, and never when it is lost
+     * @return false when the line is lost
+     */
+    public boolean offer(String line, Runnable action) {
+        whenWritten.put(line, action);
+        boolean accepted = offer(line);
+        if (!accepted) {
+            whenWritten.remove(line);
+        }
+        return accepted;
     }
 
     /** Counts an event that never became a line, so that the next loss report includes it. */
@@ -324,8 +344,21 @@ public final class AsyncLineWriter {
     }
 
     private void write(String line) {
-        if (!writeQuietly(() -> line)) {
+        boolean written = writeQuietly(() -> line);
+        Runnable action = whenWritten.remove(line);
+        if (!written) {
             lost.incrementAndGet();
+        } else if (action != null) {
+            runQuietly(action);
+        }
+    }
+
+    /** The line is in the file: a failure of what follows must not count it as lost. */
+    private static void runQuietly(Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.error("A security event is in the log, but the module could not end the work that waited for it", e);
         }
     }
 

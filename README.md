@@ -126,6 +126,7 @@ The `source` field has one of these values:
 | `valve` | The valve that the module adds to the authentication pipeline of Jahia. |
 | `jcr` | A change in the JCR repository. |
 | `osgi` | A change of a bundle or of an OSGi configuration. |
+| `settings` | The comparison of the settings of Jahia with the ones of the last start. |
 | `request` | An HTTP request that the configuration key `watchedRequests` lists. |
 | `eventadmin` | An event that another bundle posted, as [Events from another module](#events-from-another-module) describes. |
 | `security-event-log` | The module itself. |
@@ -173,6 +174,10 @@ Module version 2.0.1 adds optional fields and one event type, so the format keep
 - The limits of a text and of a list count each escape with its six characters.
 - A line that records the removal of a member or of an access control entry has
   `detail.principalVerified` set to `false`.
+
+The first module version after 2.0.1 adds two event types, `JAHIA_SETTINGS_CHANGED` and
+`JAHIA_SETTINGS_REFERENCE_CREATED`, and the value `settings` of the `source` field. The format keeps
+version `2.0`.
 
 ## The events
 
@@ -332,6 +337,8 @@ not exist and for a node that the session cannot read.
 | `MODULE_INSTALLED`, `MODULE_UPDATED`, `MODULE_UNINSTALLED` | A bundle was installed, updated or uninstalled after the start of Jahia. | 8.19 Installation of software on operational systems |
 | `MODULE_STARTED`, `MODULE_STOPPED` | A bundle was started or stopped after the start of Jahia. | 8.32 Change management |
 | `OSGI_CONFIG_UPDATED`, `OSGI_CONFIG_DELETED` | An OSGi configuration was created, changed or deleted. The `target` field is its PID. | 8.9 Configuration management |
+| `JAHIA_SETTINGS_CHANGED` | At the start, a setting of Jahia is not the same as at the last start. [The settings of Jahia](#the-settings-of-jahia) gives the details. | 8.9 Configuration management |
+| `JAHIA_SETTINGS_REFERENCE_CREATED` | At the start, the module had no settings to compare with, or it could not save the current ones as the reference. | 8.9 Configuration management |
 | `PROVISIONING_API_CALL` | A client sent a `POST` request to the provisioning API. | 8.18 Use of privileged utility programs |
 | `GROOVY_CONSOLE_EXECUTION` | A client asked the Groovy console of the tools to run a script, with any HTTP method. | 8.18 Use of privileged utility programs |
 
@@ -348,6 +355,44 @@ the container ends it, with the status of that moment.
 
 The module records that a call occurred, and who made it. The module does not record the body of
 the request, so the script of a Groovy console call is not in the log.
+
+### The settings of Jahia
+
+Jahia reads `jahia.properties`, `jahia.node.properties` and its other settings when it starts. The
+module then compares them with the settings of the last start. When at least one setting is not the
+same, the module records one `JAHIA_SETTINGS_CHANGED` event. When nothing changed, there is no event.
+
+The event gives the names of the settings, and never their values. The lists `detail.added`,
+`detail.changed` and `detail.removed` hold the names. The fields `detail.addedCount`,
+`detail.changedCount` and `detail.removedCount` give their numbers. When one line cannot hold all the
+names, the module records several events. Each event then has the fields `detail.part` and
+`detail.parts`, and gives the numbers of the whole change.
+
+The module saves the new settings only when the events are in the log file. If Jahia stops before that,
+or if the disk is full, the next start reports the same changes again.
+
+The module compares the settings that Jahia uses, and not the text of the files. This has three effects:
+
+- A setting that comes from an environment variable or from another properties file is included. The
+  event does not tell which file a setting comes from.
+- A new comment, or another order of the lines, gives no event.
+- An update of Jahia can change its default values, and the event then lists these settings too.
+
+To compare the settings, the module keeps a reference: the name of each setting and a keyed hash of
+its value. The reference is the file `security-event-log/jahia-settings-<node>.properties` in the data
+folder of Jahia (`digital-factory-data`). Each node of a cluster has its own file, and the `node` field
+of the event names the node. An update of the module keeps the file.
+
+The `reason` field of the event `JAHIA_SETTINGS_REFERENCE_CREATED` has one of these values:
+
+| Reason | Meaning |
+| -- | -- |
+| `no_reference` | There was no file. This is normal at the first start of the module. At a later start, someone removed the file, or the node has a new identifier. The data folder can also be new, as in a new Docker container with no volume. The module could not compare the settings. |
+| `unreadable_reference` | The file was there, but the module could not read it. The module could not compare the settings. |
+| `reference_not_saved` | The module could not write the file, and the `outcome` is `failure`. The next start then compares with an older start, or finds no file. |
+
+Treat a `JAHIA_SETTINGS_REFERENCE_CREATED` event that you do not expect as a possible change of the
+settings.
 
 ### The log itself
 
@@ -402,6 +447,8 @@ The module does not write a password, a token, a session identifier, a cookie or
   exceptions are the roles of an access control entry, the inheritance flag and the lock flag.
 - The module reads the PID of an OSGi configuration, and it does not read the properties of the
   configuration.
+- The module reads the values of the settings of Jahia at its start, to compute their keyed hashes. It
+  writes no value, neither in the log nor in [the reference file](#the-settings-of-jahia).
 - The module reads the method, the path and the status of an HTTP request. It never writes the
   body of a request. It reads a parameter or a header of a request only in these five cases:
   - The `username` parameter of a login form that Jahia rejected. The value goes to the `target`
@@ -806,6 +853,20 @@ A module that posts a new event follows the same rules for the names:
   session that expires produces no event.
 - **Login events.** The `LOGIN_SUCCESS` and `LOGOUT` events depend on the Jahia properties
   `fireLoginEvent` and `fireLogoutEvent`, which are `true` by default.
+- **Settings of Jahia.** The module compares the settings only at a start, so it does not see a change
+  of a file before Jahia restarts. The event has the time of the start, and not the time of the change.
+  It has no `actor`, because the module cannot know who changed the file. While `enabled` is `false`,
+  the module compares nothing and keeps the reference. The next start with `enabled` set to `true`
+  reports the changes.
+- **Names of the settings.** A line that is wrong in a properties file can give a wrong name. For
+  example, a value on two lines needs a `\` at the end of the first line. Without it, Jahia reads the
+  second line as another setting, and the start of that line is in the log as a name.
+- **Reference of the settings.** The reference file holds the key of its hashes. A person who reads the
+  file can try to guess a short password, so protect the file and its backups as you protect
+  `jahia.properties`. On Linux and macOS, only the user of Jahia can read the file. On Windows, the file
+  has the permissions of its folder. A person who can write to the data
+  folder can also replace the reference. The event does not replace a file integrity tool, such as AIDE
+  or Tripwire.
 - **System sessions.** Jahia makes some changes with a system session, for example the removal of
   a user. The event then has `detail.jcrSession` set to `system`. Its `actor` is the user that the
   session names. When the session names no user, `actor` is the user of the HTTP request, or
@@ -847,11 +908,11 @@ A module that posts a new event follows the same rules for the names:
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 391 tests, and JaCoCo reports a
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 409 tests, and JaCoCo reports a
 line coverage of 97.2 %. The same command runs the 67 tests of the administration screen with
 Vitest, which reports a line coverage of 99.6 %.
 
-The folder `tests` contains an end-to-end suite of 51 Cypress tests, which uses the `@jahia/cypress`
+The folder `tests` contains an end-to-end suite of 52 Cypress tests, which uses the `@jahia/cypress`
 harness and Docker. Each test does an action on a running Jahia, then reads the log file and looks
 for the event. Eleven of the tests use the administration screen in a browser. Five specs act as a
 user who is not `root`. [`tests/README.md`](tests/README.md) gives the commands.

@@ -79,7 +79,7 @@ public final class FieldCleaner {
      *         {@link #MAX_VALUE_LENGTH} characters at most, which takes {@link #MAX_ESCAPED_LENGTH}
      *         characters at most with its escapes.
      */
-    static String cutForLine(String value) {
+    public static String cutForLine(String value) {
         int length = Math.min(value.length(), MAX_VALUE_LENGTH);
         int escaped = 0;
         for (int i = 0; i < length; i++) {
@@ -98,7 +98,7 @@ public final class FieldCleaner {
     }
 
     /** @return the number of characters that a value takes in a line, with its escapes and without its quotes */
-    static int lengthInLine(String value) {
+    public static int lengthInLine(String value) {
         return value.chars().map(c -> JsonEncoder.escapedLength((char) c)).sum();
     }
 
