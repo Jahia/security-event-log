@@ -28,6 +28,9 @@ USER = 'siemcluster'
 SPEECH = re.compile(r"SPEECH OUTPUT: '(.*?)'\s*(?:\{.*\}|None)?\s*$")
 # Orca also speaks each key that the user presses. These phrases say nothing about the screen.
 KEY_ECHO = re.compile(r'^(left control|left shift|tab|return|space|[a-z0-9]) $')
+# In seconds: the silence that ends a step, and the longest wait for the first phrase after the pause.
+SILENCE = 1.5
+LONGEST_WAIT = 10
 SCREEN_TITLE = 'Security event log heading level 2.'
 # The labels of the fields, in the order of the Tab key.
 FIELDS = [
@@ -175,12 +178,28 @@ def spoken_since(offset):
     return [phrase for phrase in phrases if phrase.strip() and not KEY_ECHO.match(phrase)]
 
 
-def step(name, action, pause=4.5):
-    """Runs an action, waits, and keeps what Orca said during that time."""
+def wait_for_orca(offset, pause):
+    """Waits for the pause, then until Orca spoke and is silent. Returns what Orca said.
+
+    Orca can take more time than the pause. The next key would then come too early, and what Orca says
+    would go to the wrong step. A step in which Orca says nothing ends after LONGEST_WAIT."""
+    time.sleep(pause)
+    limit = time.monotonic() + LONGEST_WAIT
+    said = spoken_since(offset)
+    while time.monotonic() < limit:
+        time.sleep(SILENCE)
+        now = spoken_since(offset)
+        if now and len(now) == len(said):
+            break
+        said = now
+    return spoken_since(offset)
+
+
+def step(name, action, pause=2):
+    """Runs an action, waits for Orca, and keeps what it said."""
     offset = log_size()
     action()
-    time.sleep(pause)
-    said = spoken_since(offset)
+    said = wait_for_orca(offset, pause)
     steps.append({'step': name, 'said': said})
     print('== %s' % name)
     for phrase in said:
@@ -228,14 +247,14 @@ def use_the_screen(page):
     time.sleep(2)
     # The key h of Orca goes to the next heading. The scenario stops on the title of the screen.
     for number in range(1, 9):
-        if SCREEN_TITLE in step('key h, heading %d' % number, lambda: keys('h'), 4):
+        if SCREEN_TITLE in step('key h, heading %d' % number, lambda: keys('h')):
             break
     # Two headings of sections, then back to the title, so that Tab starts at the first field.
-    step('key h, the first section', lambda: keys('h'), 4)
-    step('key h, the second section', lambda: keys('h'), 4)
+    step('key h, the first section', lambda: keys('h'))
+    step('key h, the second section', lambda: keys('h'))
     # The arrow keys of Orca read the lines under the heading: the facts about the files.
     for number in range(1, 7):
-        step('Down, line %d of the section' % number, lambda: keys('Down'), 3)
+        step('Down, line %d of the section' % number, lambda: keys('Down'))
     step('Shift+h three times, back to the title', lambda: keys('shift+h', 'shift+h', 'shift+h'), 6)
     step('Tab to the first field', lambda: keys('Tab'))
     step('Space clears the check box', lambda: keys('space'))
@@ -266,6 +285,8 @@ def use_the_screen(page):
 
     step('the days as before and a change of the queue size, then Enter', harmless_value, 10)
     step('the first queue size again, then Enter', lambda: (replace_value(queue), keys('Return')), 10)
+    # The form keeps what was typed. A new load of the page gives what Jahia stored.
+    load()
     end = (page.value('retentionDays'), page.value('queueSize'))
     print('stored at the end: retentionDays=%s queueSize=%s' % end)
     if end != (retention, queue):

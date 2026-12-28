@@ -191,6 +191,9 @@ sh tests/lab/cluster-run.sh sel-cluster <processing URL> <browsing URL> <load ba
 - `cluster-run.sh` installs `app-shell` 4.1.0 and the module, and creates the user `siemcluster`
   with the role `security-event-log-administrator`. It runs `cluster_check.py`, then removes the
   user. The check saves the first settings again at its end.
+- To create the user again on the same lab, apply `.lab/cluster-cleanup.yaml` first, then wait 15
+  seconds before you apply `.lab/cluster-setup.yaml`. Without this pause, the membership cache of
+  Jahia can keep the groups of the old user, and the administration then answers with HTTP 403.
 
 The check calls the GraphQL API with a `Basic` credential. Jahia accepts such a call only when
 its `Origin` header is equal to the URL of the node, so the check sends this header.
