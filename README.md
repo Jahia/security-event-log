@@ -47,7 +47,8 @@ The module is one JAR file. Take the JAR of a release, or build it from the sour
 2. Deploy the JAR as any other Jahia module, for example with the module page of the server
    administration, and start it.
 
-Versions 1 and 2 of the module have no administration screen and do not need `app-shell` 4.1.0.
+Versions 1.0.0 and 2.0.0 of the module have no administration screen, and they start with an older
+`app-shell`. Version 2.0.1 is the first one that needs `app-shell` 4.1.0. Install it before you upgrade.
 
 ## Build
 
