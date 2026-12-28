@@ -747,6 +747,8 @@ the fields of its events and the cases in which it posts nothing.
 | [Session Manager](https://github.com/Jahia/jahia-session-manager) | `external` | `SESSION_TERMINATED`, `USER_SESSIONS_TERMINATED` | 1.0.0 |
 | [Brute Force Login Protection](https://github.com/Jahia/brute-force-login-protection) | `brute-force` | `IP_BANNED`, `IP_UNBANNED`, `IP_BANS_CLEARED`, `IP_BLOCKED` | The first version after 3.1.4 |
 | [MFA factors](https://github.com/Jahia/mfa-community-parent) | `mfa` | `MFA_CHECK_SUCCESS`, `MFA_CHECK_FAILURE`, `MFA_CHECK_REFUSED`, `MFA_ENROLLMENT_REQUIRED`, `MFA_FACTOR_ENROLLED`, `MFA_FACTOR_REMOVED`, `MFA_FACTOR_RESET`, `MFA_BACKUP_CODES_CHANGED`, `MFA_SITE_SETTINGS_CHANGED` | The first version after 0.5.0 |
+| [Sudo](https://github.com/Jahia/jahia-sudo) | `sudo` | `SUDO_ELEVATION_STARTED`, `SUDO_ELEVATION_REFUSED`, `SUDO_ELEVATION_ENDED`, `SUDO_ELEVATIONS_REVOKED`, `SUDO_SESSION_INVALIDATED`, `SUDO_SETTINGS_CHANGED`, `SUDO_SETTINGS_REFUSED`, `ROOT_LOGIN_REFUSED` | The first version after 1.0.0 |
+| [ClamAV Filter](https://github.com/Jahia/clamav-filter) | `malware` | `UPLOAD_REFUSED` | The first version after 1.1.1 |
 
 A module that posts a new event follows the same rules for the names:
 
