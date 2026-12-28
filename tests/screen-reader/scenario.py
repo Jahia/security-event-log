@@ -30,7 +30,7 @@ SPEECH = re.compile(r"SPEECH OUTPUT: '(.*?)'\s*(?:\{.*\}|None)?\s*$")
 KEY_ECHO = re.compile(r'^(left control|left shift|tab|return|space|[a-z0-9]) $')
 # In seconds: the silence that ends a step, and the longest wait for the first phrase after the pause.
 SILENCE = 1.5
-LONGEST_WAIT = 10
+LONGEST_WAIT = 6
 SCREEN_TITLE = 'Security event log heading level 2.'
 # The labels of the fields, in the order of the Tab key.
 FIELDS = [
