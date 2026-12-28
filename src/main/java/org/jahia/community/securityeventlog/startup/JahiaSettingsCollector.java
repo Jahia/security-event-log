@@ -103,12 +103,12 @@ public class JahiaSettingsCollector {
         }
         SettingsChanges changes = old.changesTo(settings);
         if (!changes.isEmpty()) {
-            record(eventsOf(changes), () -> save(settings, file));
+            recordAll(eventsOf(changes), () -> save(settings, file));
         }
     }
 
     /** Records the events, and runs the action when all of them are in the file. */
-    private void record(List<SecurityEvent> events, Runnable whenAllWritten) {
+    private void recordAll(List<SecurityEvent> events, Runnable whenAllWritten) {
         AtomicInteger missing = new AtomicInteger(events.size());
         for (SecurityEvent event : events) {
             eventLog.recordEvent(event, () -> {
@@ -144,7 +144,7 @@ public class JahiaSettingsCollector {
                 .reason(reason)
                 .detail("settingsCount", Integer.toString(settings.size()))
                 .build();
-        record(Collections.singletonList(event), () -> save(settings, file));
+        recordAll(Collections.singletonList(event), () -> save(settings, file));
     }
 
     private void save(Map<String, String> settings, ReferenceFile file) {

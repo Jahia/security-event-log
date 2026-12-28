@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -114,7 +115,7 @@ public class JahiaSettingsCollectorTest {
     public void twoSettingsWithTheSameValueHaveDifferentHashes() {
         Properties entries = SettingsReference.of(settings).toProperties();
 
-        assertFalse(entries.getProperty("setting.smtp.user").equals(entries.getProperty("setting.smtp.other")));
+        assertNotEquals(entries.getProperty("setting.smtp.user"), entries.getProperty("setting.smtp.other"));
     }
 
     @Test
