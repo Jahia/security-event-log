@@ -58,7 +58,7 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-2.0.1.jar`. The build
+The build writes the JAR in `target/`, for example `target/security-event-log-2.0.2-SNAPSHOT.jar`. The build
 also builds the administration screen with Vite, and runs its unit tests with Vitest. The build
 fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
