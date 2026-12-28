@@ -14,6 +14,7 @@ The Java sources are in `src/main/java/org/jahia/community/securityeventlog/`.
 | (root) | The model and the API of the module: `SecurityEvent`, `SecurityEventLog`, `Outcome`, `LossCounter` and `EventNames`. `EventNames` holds the schema version, the topic prefix, the categories and the sources. |
 | `collect` | The collectors turn the signals of Jahia and OSGi into events. The signals are logins, logouts, failed logins and JCR changes. They also are bundles, configurations, HTTP requests and the topic of other modules. |
 | `config` | `Settings` reads the OSGi configuration. `WatchedRequest` is one rule of `watchedRequests`. |
+| `startup` | `JahiaSettingsCollector` compares the settings of Jahia with the ones of the last start. `ReferenceFile` keeps names and keyed hashes in the data folder of Jahia, never a value. Record the event before you save the reference, so that a stop between the two loses no change. |
 | `context` | What a request tells: the client address, the hash of the session identifier and the users of an elevated request. |
 | `json` | `EventJson` builds a line, `JsonEncoder` escapes it, and `FieldCleaner` cuts values and refuses the names of secrets. |
 | `sink` | `SecurityEventLogImpl` is the log, `AsyncLineWriter` writes on its own thread, and `RollingFileSink` rotates and deletes the files. |

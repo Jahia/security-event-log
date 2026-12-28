@@ -35,6 +35,8 @@ public final class EventNames {
     public static final String SOURCE_REQUEST = "request";
     /** The collector saw an event of the OSGi framework. */
     public static final String SOURCE_OSGI = "osgi";
+    /** The collector compared the settings of Jahia with the ones of the last start. */
+    public static final String SOURCE_SETTINGS = "settings";
     /** Another module posted the event: this module cannot check who posted it. */
     public static final String SOURCE_EVENT_ADMIN = "eventadmin";
     /** This module reports its own state. */
@@ -57,7 +59,8 @@ public final class EventNames {
             "ACL_ENTRY_ADDED", "ACL_ENTRY_REMOVED", "ACL_ENTRY_CHANGED", "ACL_INHERITANCE_CHANGED", "ACL_REMOVED",
             "ROLE_CREATED", "ROLE_DELETED", "ROLE_UPDATED",
             "MODULE_INSTALLED", "MODULE_UPDATED", "MODULE_UNINSTALLED", "MODULE_STARTED", "MODULE_STOPPED",
-            "OSGI_CONFIG_UPDATED", "OSGI_CONFIG_DELETED");
+            "OSGI_CONFIG_UPDATED", "OSGI_CONFIG_DELETED",
+            "JAHIA_SETTINGS_CHANGED", "JAHIA_SETTINGS_REFERENCE_CREATED");
 
     private EventNames() {
         // constants only

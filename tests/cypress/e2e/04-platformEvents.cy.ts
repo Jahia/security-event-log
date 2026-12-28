@@ -34,6 +34,16 @@ describe('Configuration, module and external events', () => {
         findEvent(start, {eventType: 'OSGI_CONFIG_DELETED', target: pid});
     });
 
+    it('records at its first start that it had no settings of Jahia to compare with', () => {
+        findEvent(0, {
+            eventType: 'JAHIA_SETTINGS_REFERENCE_CREATED',
+            category: 'configuration',
+            source: 'settings',
+            outcome: 'success',
+            reason: 'no_reference'
+        });
+    });
+
     it('records a module that an administrator stops, then starts', () => {
         provision(`- stopBundle: "${moduleName}"\n`);
 
