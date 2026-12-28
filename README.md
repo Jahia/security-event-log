@@ -699,7 +699,8 @@ The contract of the topic is version 1.1, and it has these rules:
 - The `timestamp` value is an ISO 8601 instant, such as `2026-12-23T09:00:00Z`. The default is the
   time at which Security Event Log received the event. When the event gives a `timestamp`, the field
   `detail.receivedAt` gives the time of reception. The module ignores a `timestamp` that is not
-  valid, or that is before the year 1970 or after the year 9999.
+  valid, or that is before the year 1970 or after the year 9999. It also ignores a number, and does
+  not list it, because the Event Admin service of Jahia adds one to each event with no `timestamp`.
 - The `sessionRef` value is the SHA-256 hash of the session identifier, as 64 lowercase hexadecimal
   characters. The module ignores another value.
 - The module removes from `path` the query string and everything after a `;` or a `#` character.
@@ -734,6 +735,28 @@ the core, so the line has the source `core`. A bundle that runs in the Jahia ser
 rights of the server, and the module cannot stop it. A login through the login form of Jahia has a
 `sourceIp` field and a `sessionRef` field. A `LOGIN_SUCCESS` line with neither field is a login
 that the module could not link to an HTTP request: examine it.
+
+### Modules that post events
+
+These community modules post their events to the topic. Install one of them next to Security Event
+Log, and its events are in the log. There is nothing to configure. The README of each module gives
+the fields of its events and the cases in which it posts nothing.
+
+| Module | Category | Event types | First version |
+|--------|----------|-------------|---------------|
+| [Session Manager](https://github.com/Jahia/jahia-session-manager) | `external` | `SESSION_TERMINATED`, `USER_SESSIONS_TERMINATED` | 1.0.0 |
+| [Brute Force Login Protection](https://github.com/Jahia/brute-force-login-protection) | `brute-force` | `IP_BANNED`, `IP_UNBANNED`, `IP_BANS_CLEARED`, `IP_BLOCKED` | The first version after 3.1.4 |
+| [MFA factors](https://github.com/Jahia/mfa-community-parent) | `mfa` | `MFA_CHECK_SUCCESS`, `MFA_CHECK_FAILURE`, `MFA_CHECK_REFUSED`, `MFA_ENROLLMENT_REQUIRED`, `MFA_FACTOR_ENROLLED`, `MFA_FACTOR_REMOVED`, `MFA_FACTOR_RESET`, `MFA_BACKUP_CODES_CHANGED`, `MFA_SITE_SETTINGS_CHANGED` | The first version after 0.5.0 |
+
+A module that posts a new event follows the same rules for the names:
+
+- The type names a fact that happened, in the past tense where it can, such as `IP_BANNED`.
+- The field `actor` is the user who did the action, and `target` is the user, the address or the
+  object that the action changed. An action of the module itself has no `actor`.
+- The outcome `denied` is a request that the module refused, and `failure` is an action or a check
+  that failed.
+- A module that lets a client repeat an event at will puts a limit on it. Without a limit, the queue
+  can become full, and the log then loses the events of the other modules too.
 
 ## Limits
 
