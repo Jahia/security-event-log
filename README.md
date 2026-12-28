@@ -387,7 +387,7 @@ The `reason` field of the event `JAHIA_SETTINGS_REFERENCE_CREATED` has one of th
 
 | Reason | Meaning |
 | -- | -- |
-| `no_reference` | There was no file. This is normal at the first start of the module. At a later start, it has another cause: someone removed the file, the node has a new identifier, or the data folder is new, as in a new Docker container with no volume. The module could not compare the settings. |
+| `no_reference` | There was no file. This is normal at the first start of the module. At a later start, someone removed the file, or the node has a new identifier. The data folder can also be new, as in a new Docker container with no volume. The module could not compare the settings. |
 | `unreadable_reference` | The file was there, but the module could not read it. The module could not compare the settings. |
 | `reference_not_saved` | The module could not write the file, and the `outcome` is `failure`. The next start then compares with an older start, or finds no file. |
 
