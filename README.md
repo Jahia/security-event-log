@@ -58,7 +58,7 @@ Build the module with a Java 11 JDK:
 JAVA_HOME=/path/to/jdk-11 mvn clean install
 ```
 
-The build writes the JAR in `target/`, for example `target/security-event-log-2.0.2-SNAPSHOT.jar`. The build
+The build writes the JAR in `target/`, for example `target/security-event-log-2.0.3-SNAPSHOT.jar`. The build
 also builds the administration screen with Vite, and runs its unit tests with Vitest. The build
 fails when the manifest of the JAR names a folder of the build machine. It
 also writes `target/java-bom.cdx.json`, the software bill of materials (SBOM) in the CycloneDX format.
@@ -175,7 +175,7 @@ Module version 2.0.1 adds optional fields and one event type, so the format keep
 - A line that records the removal of a member or of an access control entry has
   `detail.principalVerified` set to `false`.
 
-The first module version after 2.0.1 adds two event types, `JAHIA_SETTINGS_CHANGED` and
+Module version 2.0.2 adds two event types, `JAHIA_SETTINGS_CHANGED` and
 `JAHIA_SETTINGS_REFERENCE_CREATED`, and the value `settings` of the `source` field. The format keeps
 version `2.0`.
 
@@ -794,7 +794,7 @@ the fields of its events and the cases in which it posts nothing.
 | [Session Manager](https://github.com/Jahia/jahia-session-manager) | `external` | `SESSION_TERMINATED`, `USER_SESSIONS_TERMINATED` | 1.0.0 |
 | [Brute Force Login Protection](https://github.com/Jahia/brute-force-login-protection) | `brute-force` | `IP_BANNED`, `IP_UNBANNED`, `IP_BANS_CLEARED`, `IP_BLOCKED` | The first version after 3.1.4 |
 | [MFA factors](https://github.com/Jahia/mfa-community-parent) | `mfa` | `MFA_CHECK_SUCCESS`, `MFA_CHECK_FAILURE`, `MFA_CHECK_REFUSED`, `MFA_ENROLLMENT_REQUIRED`, `MFA_FACTOR_ENROLLED`, `MFA_FACTOR_REMOVED`, `MFA_FACTOR_RESET`, `MFA_BACKUP_CODES_CHANGED`, `MFA_SITE_SETTINGS_CHANGED` | The first version after 0.5.0 |
-| [Sudo](https://github.com/Jahia/jahia-sudo) | `sudo` | `SUDO_ELEVATION_STARTED`, `SUDO_ELEVATION_REFUSED`, `SUDO_ELEVATION_ENDED`, `SUDO_ELEVATIONS_REVOKED`, `SUDO_SESSION_INVALIDATED`, `SUDO_SETTINGS_CHANGED`, `SUDO_SETTINGS_REFUSED`, `ROOT_LOGIN_REFUSED` | The first version after 1.0.0 |
+| [Sudo](https://github.com/Jahia/jahia-sudo) | `sudo` | `SUDO_ELEVATION_STARTED`, `SUDO_ELEVATION_REFUSED`, `SUDO_ELEVATION_ENDED`, `SUDO_ELEVATIONS_REVOKED`, `SUDO_SESSION_INVALIDATED`, `SUDO_SETTINGS_CHANGED`, `SUDO_SETTINGS_REFUSED`, `ROOT_LOGIN_REFUSED` | 1.0.1 |
 | [ClamAV Filter](https://github.com/Jahia/clamav-filter) | `malware` | `UPLOAD_REFUSED` | The first version after 1.1.1 |
 
 A module that posts a new event follows the same rules for the names:
@@ -908,7 +908,7 @@ A module that posts a new event follows the same rules for the names:
 
 ## Tests
 
-The unit tests run with `mvn test`, with a Java 11 JDK. They are 409 tests, and JaCoCo reports a
+The unit tests run with `mvn test`, with a Java 11 JDK. They are 410 tests, and JaCoCo reports a
 line coverage of 97.2 %. The same command runs the 67 tests of the administration screen with
 Vitest, which reports a line coverage of 99.6 %.
 
